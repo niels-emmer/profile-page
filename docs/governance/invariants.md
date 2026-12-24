@@ -104,12 +104,15 @@ No secret is ever inlined in code, docs, or a prompt.
 - **Asset refs** — `isSafeAssetRef` (local `/assets/` only).
 - **Enums** — background size/position/repeat/attachment/mode are validated
   against fixed lists before they reach the stylesheet.
+- **OpenPGP keys** — pasted keys are validated as ASCII-armored public key
+  blocks (`src/pgp.ts`); private key material is rejected before storage.
 
 **Why.** This is a server-rendered app that reflects user input into HTML, CSS,
 and SQL. The escaping/validation layer is the security boundary.
 
 **Enforced by.** `src/render.ts` (`escapeHtml`, `sanitizeCss`), `src/validate.ts`,
-parameterised statements in `src/db.ts`, and the tests in `tests/render.test.ts`.
+`src/pgp.ts`, parameterised statements in `src/db.ts`, and the tests in
+`tests/render.test.ts`.
 
 ---
 

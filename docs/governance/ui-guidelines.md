@@ -43,8 +43,9 @@ channel triples used as `hsl(var(--token))`):
 --background 240 10% 3.9%      --primary 0 0% 98%
 --foreground 0 0% 98%          --primary-foreground 240 5.9% 10%
 --card 240 10% 3.9%            --secondary 240 3.7% 15.9%
---card-foreground 0 0% 98%     --muted 240 3.7% 15.9%
---hover 240 3.7% 15.9%         --muted-foreground 240 5% 64.9%
+--card-foreground 0 0% 98%     --secondary-foreground 0 0% 98%
+--muted 240 3.7% 15.9%         --muted-foreground 240 5% 64.9%
+--hover 240 3.7% 15.9%         --hover-foreground 0 0% 98%
 --border 240 3.7% 15.9%        --destructive 0 72% 51%
 --input 240 3.7% 15.9%         --destructive-foreground 0 0% 98%
 --ring 217 91% 60%             --radius 0.5rem
@@ -98,7 +99,9 @@ Reuse these classes; do not invent new ones for the same job.
   title, employer, alumni, expertise, public email/phone) are published as
   structured data, not shown on the page, so they live in an **Identity &
   discoverability** card — separate from the Profile card — with an explanation of
-  where each value is published.
+  where each value is published. The OpenPGP public key gets its own **OpenPGP**
+  card (a textarea plus the derived WKD lookup URLs), reusing the existing card,
+  field, and subsection classes.
 - **Confirm before destroying.** `data-confirm` on a form triggers a
   `window.confirm` (see `admin.js`); destructive buttons use `--danger`.
 - **The short-link field is a normal field, not a separate section.** It sits in

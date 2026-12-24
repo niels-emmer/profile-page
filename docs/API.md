@@ -11,6 +11,7 @@ SQLite schema, and the seed-file format.
 | `GET` | `/` | public | Rendered profile page (includes canonical, `theme-color`, schema.org `Person` JSON-LD, and the avatar QR-share modal) |
 | `GET` | `/health` | public | `200 ok` |
 | `GET` | `/<slug>` | public | Active short link: `302` to the link's URL (`Cache-Control: no-store`); `404` when no link owns the slug |
+| `GET` | `/<file>` | public | Site-verification file (`.html`/`.htm`/`.xml`/`.txt`) from `DATA_DIR/root/`; `404` otherwise |
 | `GET` | `/robots.txt` | public | `text/plain`; allows the page, disallows `/admin` and `/login`, points at the sitemap |
 | `GET` | `/sitemap.xml` | public | `application/xml`; single-URL sitemap (with `lastmod`) for the canonical page |
 | `GET` | `/llms.txt` | public | `text/plain`; profile summary, identity facts, and links for LLM/agent crawlers |
@@ -46,7 +47,7 @@ SQLite schema, and the seed-file format.
 | `POST` | `/admin/links/:id/delete` | session + CSRF | Delete a link |
 | `POST` | `/admin/links/reorder` | session + CSRF | Persist order from a comma-separated `order` field |
 | `POST` | `/admin/password` | session + CSRF | Change the admin password (current + new + confirm; min 8 chars). Rotates the session secret, signing out other sessions, and re-issues the current session. Rate-limited (10 / 15 min per client IP). |
-| `GET` | `/admin/backup` | session | Download a `.tar.gz` of the profile, theme, links, and uploads |
+| `GET` | `/admin/backup` | session | Download a `.tar.gz` of the profile, theme, identity, OpenPGP key, links, and uploads |
 | `POST` | `/admin/restore` | session + CSRF | Validate and apply an uploaded `.tar.gz` backup |
 | `GET` | `/assets/*` | public | Bundled assets from `public/` |
 | `GET` | `/assets/uploads/*` | public | Uploaded files from `DATA_DIR/uploads/` |
@@ -55,8 +56,9 @@ Unauthenticated requests to `/admin*` receive `302 /login`. Admin POSTs without 
 valid CSRF token receive `403`. Invalid input redirects back to `/admin?error=...`.
 
 Every state-changing POST is size-capped before its body is read: text forms at
-64 KB, `/login` at 16 KB, image uploads at 6 MB, backgrounds at 9 MB, and backup
-restore at 51 MB. An over-limit request receives `413 Payload Too Large`.
+64 KB, `/admin/pgp` at 512 KB, `/login` at 16 KB, image uploads at 6 MB,
+backgrounds at 9 MB, and backup restore at 51 MB. An over-limit request receives
+`413 Payload Too Large`.
 
 ## Short links
 
@@ -81,16 +83,17 @@ All are derived from the profile at request time — no personal data is stored 
 the repository.
 
 - **`/contact.vcf`** — a vCard 4.0 (`FN`, `N`, `TITLE`, `NOTE`, `PHOTO`, the
-  profile URL followed by one `URL` per link, `UID`, `REV`; plus `ROLE`, `ORG`,
-  `EMAIL`, and `TEL` when the matching identity fields are set). Values are
-  escaped, control characters stripped from URLs, and lines folded per RFC 6350.
-  `REV` is the profile's `updated_at`, so the document is stable between edits.
-  The homepage links it with `<link rel="alternate" type="text/vcard">` and a
-  visible "Add to contacts" link.
+  profile URL followed by one `URL` per link, an optional `KEY`
+  (`application/pgp-keys`) when an OpenPGP key is set, `UID`, `REV`; plus `ROLE`,
+  `ORG`, `EMAIL`, and `TEL` when the matching identity fields are set). Values
+  are escaped, control characters stripped from URLs, and lines folded per RFC
+  6350. `REV` is the profile's `updated_at`, so the document is stable between
+  edits. The homepage links it with `<link rel="alternate" type="text/vcard">`
+  and a visible "Add to contacts" link.
 - **`/contact.json`** — `{ name, tagline, description, url, avatar, vcard,
-  sameAs[], links[], …identity }`. Each `links[]` entry is `{ text, url }` plus
-  an optional plain-text `description` when the link has "more info" text: the
-  Markdown source, never rendered HTML.
+  pgpKey?, sameAs[], links[], …identity }`. Each `links[]` entry is
+  `{ text, url }` plus an optional plain-text `description` when the link has
+  "more info" text: the Markdown source, never rendered HTML.
 - **Site-verification files** — a `.html`, `.htm`, `.xml`, or `.txt` file placed
   in `DATA_DIR/root/` is served at the site root (e.g. `/google….html`), for
   Google/Bing/Yandex ownership checks. The directory sits under the gitignored
@@ -103,8 +106,8 @@ the repository.
 - **`/.well-known/webfinger`** — answers `resource=acct:me@<host>`,
   `acct:<name-slug>@<host>`, or the base URL; anything else is `404`, and a
   missing `resource` is `400` (RFC 7033 §4.2). The JRD's `subject` echoes the
-  requested resource and it advertises the profile page, avatar, vCard, JSON, and
-  each link as `rel="me"`.
+  requested resource and it advertises the profile page, avatar, vCard, JSON, the
+  OpenPGP key (`application/pgp-keys`, when set), and each link as `rel="me"`.
 - The homepage also sends `Link: </contact.vcf>; rel="alternate"; type="text/vcard",
   </contact.json>; rel="alternate"; type="application/json"` and one
   `<link rel="me">` per link. `/sitemap.xml` carries a `lastmod`, and `/llms.txt`
@@ -184,7 +187,7 @@ Identity facts use the same table under `entity.*` keys: `alternateName`,
 (`alumniOf` and `knowsAbout` are newline-separated).
 
 The OpenPGP public key lives under `pgp.publicKey` (ASCII-armored, empty string
-when unset). Adding either group needs no schema migration — `settings` is a
+when unset). Adding any of these needs no schema migration — `settings` is a
 key/value table.
 
 ### `auth` (single row, `id = 1`)
@@ -254,8 +257,8 @@ On first run, `ensureSeeded` applies the built-in demo profile from
 `src/defaults.ts` (`DEFAULT_SEED`) when the database has no profile row. It is
 idempotent and never overwrites existing content.
 
-`node src/seed.ts <file.json>` replaces the profile, theme, and all links. See
-`personal-seed.example.json` for the shape:
+`node src/seed.ts <file.json>` replaces the profile, theme, identity, OpenPGP
+key, and all links. See `personal-seed.example.json` for the shape:
 
 ```json
 {
@@ -327,8 +330,8 @@ uploads/<file>     # every file in DATA_DIR/uploads/
 2. Valid gzip, then a valid tar. Entry names must be relative, with no `..` or
    backslashes; symlinks and device nodes are rejected.
 3. A `seed.json` at the archive root (or, for hand-made archives, a single
-   root-level `*.json` file). The seed is parsed and validated with the same URL
-   and asset-path rules as the admin routes.
+   root-level `*.json` file). The seed is parsed and validated with the same URL,
+   asset-path, and OpenPGP-key rules as the admin routes.
 4. Every `uploads/*` entry must be a JPEG, PNG, or WebP (by magic bytes) or an
    SVG. SVGs are stripped of `<script>` elements, `on*` handlers, and
    `javascript:` URLs.

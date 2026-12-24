@@ -41,6 +41,9 @@ One file per area:
   password, returns `{ csrf, session, response }`.
 - **`formBody(fields)`** / **`FORM_HEADERS`** — build urlencoded POST bodies.
 - **`cookiesFrom` / `cookieHeader`** — parse `Set-Cookie` into a cookie header.
+- **`makeTestPublicKey()` / `armorBlock()`** — build a minimal valid
+  ASCII-armored OpenPGP public key (v4 Public-Key packet + User ID packet) for
+  tests, and a block of raw packets with the RFC 4880 CRC24 checksum.
 
 Use `t.after(() => ctx.cleanup())` so the temp directory is always removed.
 
@@ -84,6 +87,9 @@ test('admin can set the default theme and enable the visitor switcher', async (t
   new fields" normalisation.
 - **Short links** — format/reserved/duplicate rejection, redirect behaviour, and
   freeing a slug when its link is edited, cleared, or deleted.
+- **OpenPGP / WKD** — armor and packet validation, private-key and emailless-key
+  rejection, WKD hash vectors, the direct/advanced/policy routes, and the
+  discovery references.
 
 ## Anti-patterns
 
