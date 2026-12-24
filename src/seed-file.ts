@@ -1,6 +1,15 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { DEFAULT_BACKGROUND, DEFAULT_THEME } from './defaults.ts';
-import { createLink, deleteLink, listLinks, saveEntity, saveProfile, saveTheme } from './db.ts';
+import {
+  createLink,
+  deleteLink,
+  listLinks,
+  saveEntity,
+  savePgpKey,
+  saveProfile,
+  saveTheme,
+} from './db.ts';
+import { normalizeArmoredKey, parseArmoredPublicKey } from './pgp.ts';
 import type {
   BackgroundSettings,
   EntitySettings,
@@ -98,8 +107,16 @@ export function parseSeed(raw: unknown): SeedFile {
     profile: profile as Profile,
     theme: normalizeTheme(theme),
     entity: normalizeEntity(obj['entity']),
+    pgpKey: normalizePgpKeyValue(obj['pgpKey']),
     links: links.map(normalizeLink),
   };
+}
+
+/** Normalise an optional seed `pgpKey`; a non-string is rejected. */
+function normalizePgpKeyValue(raw: unknown): string {
+  if (raw === undefined || raw === null) return '';
+  if (typeof raw !== 'string') throw new Error('Seed "pgpKey" must be a string');
+  return normalizeArmoredKey(raw);
 }
 
 /**
@@ -207,6 +224,15 @@ export function validateSeed(seed: SeedFile): void {
   if (seed.entity.telephone.length > 0 && !isTelephone(seed.entity.telephone)) {
     throw new Error(`Invalid contact telephone: ${seed.entity.telephone}`);
   }
+  const pgpKey = seed.pgpKey ?? '';
+  if (pgpKey.length > 0) {
+    try {
+      parseArmoredPublicKey(pgpKey);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'invalid key';
+      throw new Error(`Invalid OpenPGP public key: ${message}`);
+    }
+  }
 }
 
 /** Replace the profile, theme, identity, and all links with the seed's contents. */
@@ -215,6 +241,8 @@ export function applySeed(database: DatabaseSync, seed: SeedFile): void {
   saveProfile(database, seed.profile);
   saveTheme(database, seed.theme);
   saveEntity(database, seed.entity);
+  const pgpKey = seed.pgpKey ?? '';
+  savePgpKey(database, pgpKey.length > 0 ? normalizeArmoredKey(pgpKey) : null);
   for (const link of listLinks(database)) deleteLink(database, link.id);
   for (const link of seed.links) createLink(database, link);
 }

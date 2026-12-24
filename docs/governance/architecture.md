@@ -48,6 +48,7 @@ src/
   qr.ts         dependency-free QR Code encoder (byte mode, level M) → module matrix + SVG path
   colors.ts     COLOR_SCHEMES presets, readableTextColor, shade, generateGradient
   upload.ts     detectImageType (magic bytes), saveImage, deleteUpload, isSvg, sanitizeSvg
+  pgp.ts        ASCII-armor + packet parsing, WKD hashes (zbase32/SHA-1)
   tar.ts        dependency-free ustar reader/writer
   backup.ts     buildBackup / restoreBackup
   seed-file.ts  parseSeed / validateSeed / applySeed
@@ -111,6 +112,11 @@ These are the optional facts the admin **Identity** section publishes as
 structured data; storing them in `settings` means adding a field needs no
 migration either.
 
+**OpenPGP state** is stored the same way under `pgp.publicKey` (the ASCII-armored
+public key, empty when unset). `src/pgp.ts` validates it and derives the Web Key
+Directory lookups from the key's User ID emails; `app.ts` serves `/pgp.asc` and
+the `/.well-known/openpgpkey` endpoints.
+
 **Seeding.** `ensureSeeded` applies `DEFAULT_SEED` (the "Alex Rivera" demo) only
 when no profile row exists. It is idempotent — later edits, including deleting
 every link, survive restarts.
@@ -132,7 +138,9 @@ passes through `escapeHtml`; every CSS value through `sanitizeCss`.
 - **`renderAdminPage`** — the editor: nav, profile, theme, avatar, preview,
   favicon, background, links, backup/restore, security.
 - **Discovery files** — `renderRobotsTxt`, `renderSitemap`, `renderLlmsTxt`, and
-  `src/contact.ts` for `contact.vcf` / `contact.json` / WebFinger.
+  `src/contact.ts` for `contact.vcf` / `contact.json` / WebFinger. When an
+  OpenPGP key is set they also point at `/pgp.asc`, and `src/pgp.ts` drives the
+  `/pgp.asc` and `/.well-known/openpgpkey` routes.
 
 ## Authentication and sessions
 

@@ -185,3 +185,31 @@ test('renderWebFinger echoes the requested resource as the subject', () => {
   ) as { subject: string };
   assert.equal(jrd.subject, 'acct:alex-rivera@example.com');
 });
+
+test('contact and discovery outputs advertise the OpenPGP key only when set', () => {
+  const vcf = renderVCard(profile, [link], 'https://example.com', undefined, undefined, true);
+  assert.match(vcf, /KEY;MEDIATYPE=application\/pgp-keys:https:\/\/example\.com\/pgp\.asc/);
+  assert.doesNotMatch(renderVCard(profile, [link], 'https://example.com'), /pgp\.asc/);
+
+  const withKey = JSON.parse(
+    renderContactJson(profile, [link], 'https://example.com', undefined, true),
+  ) as { pgpKey?: string };
+  assert.equal(withKey.pgpKey, 'https://example.com/pgp.asc');
+  const withoutKey = JSON.parse(
+    renderContactJson(profile, [link], 'https://example.com'),
+  ) as { pgpKey?: string };
+  assert.equal(withoutKey.pgpKey, undefined);
+
+  const jrd = JSON.parse(
+    renderWebFinger(profile, [link], 'https://example.com', 'acct:me@example.com', true) ?? '{}',
+  ) as { links: Array<{ type?: string; href: string }> };
+  assert.ok(
+    jrd.links.some(
+      (entry) => entry.type === 'application/pgp-keys' && entry.href === 'https://example.com/pgp.asc',
+    ),
+  );
+  const plainJrd = JSON.parse(
+    renderWebFinger(profile, [link], 'https://example.com', 'acct:me@example.com') ?? '{}',
+  ) as { links: Array<{ type?: string }> };
+  assert.ok(!plainJrd.links.some((entry) => entry.type === 'application/pgp-keys'));
+});

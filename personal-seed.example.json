@@ -43,6 +43,7 @@
     "email": "",
     "telephone": ""
   },
+  "pgpKey": "",
   "links": [
     {
       "text": "Example",

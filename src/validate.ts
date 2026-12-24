@@ -143,6 +143,7 @@ const RESERVED_SHORTLINKS: readonly string[] = [
   'logout',
   'health',
   'assets',
+  'pgp',
 ];
 
 /** Canonical form: trimmed and lowercased. Empty means "no short link". */

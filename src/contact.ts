@@ -84,6 +84,7 @@ export function renderVCard(
   baseUrl: string,
   updatedAt?: string,
   entity: EntitySettings = DEFAULT_ENTITY,
+  hasPgpKey = false,
 ): string {
   const avatarUrl = avatarUrlFor(profile, baseUrl);
   const lines = [
@@ -103,6 +104,9 @@ export function renderVCard(
     // The profile page itself is listed first, before the profile's links.
     `URL:${sanitizeUri(`${baseUrl}/`)}`,
     ...links.map((link) => `URL:${sanitizeUri(link.url)}`),
+    ...(hasPgpKey
+      ? [`KEY;MEDIATYPE=application/pgp-keys:${sanitizeUri(`${baseUrl}/pgp.asc`)}`]
+      : []),
     `UID:${baseUrl}/`,
     `REV:${toIsoTimestamp(updatedAt)}`,
     'END:VCARD',
@@ -116,6 +120,7 @@ export function renderContactJson(
   links: Link[],
   baseUrl: string,
   entity: EntitySettings = DEFAULT_ENTITY,
+  hasPgpKey = false,
 ): string {
   return JSON.stringify(
     {
@@ -125,6 +130,7 @@ export function renderContactJson(
       url: `${baseUrl}/`,
       avatar: avatarUrlFor(profile, baseUrl),
       vcard: `${baseUrl}/contact.vcf`,
+      ...(hasPgpKey ? { pgpKey: `${baseUrl}/pgp.asc` } : {}),
       ...(entity.alternateName.length > 0 ? { alternateName: entity.alternateName } : {}),
       ...(entity.jobTitle.length > 0 ? { jobTitle: entity.jobTitle } : {}),
       ...(entity.worksFor.length > 0 ? { worksFor: entity.worksFor } : {}),
@@ -153,6 +159,7 @@ export function renderWebFinger(
   links: Link[],
   baseUrl: string,
   resource: string,
+  hasPgpKey = false,
 ): string | undefined {
   let host: string;
   try {
@@ -176,6 +183,9 @@ export function renderWebFinger(
       },
       { rel: 'alternate', type: 'text/vcard', href: `${baseUrl}/contact.vcf` },
       { rel: 'alternate', type: 'application/json', href: `${baseUrl}/contact.json` },
+      ...(hasPgpKey
+        ? [{ rel: 'alternate', type: 'application/pgp-keys', href: `${baseUrl}/pgp.asc` }]
+        : []),
       ...links.map((link) => ({ rel: 'me', href: link.url })),
     ],
   });

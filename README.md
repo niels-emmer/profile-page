@@ -80,6 +80,13 @@ footprint, and your data stays on your own disk.
   from `data/root/`.
 - **Contact exchange** — a one-click vCard (`/contact.vcf`), a JSON summary
   (`/contact.json`), and a WebFinger probe (`/.well-known/webfinger`).
+- **OpenPGP key & Web Key Directory** — paste your ASCII-armored public key in
+  the admin **OpenPGP** section; it is published at `/pgp.asc` and through Web
+  Key Directory (`/.well-known/openpgpkey`, direct and advanced lookup with the
+  required policy file), and linked from the vCard, JSON, WebFinger, and
+  `llms.txt`. The key must carry a User ID with an email address for WKD
+  lookup. No visible front-page change is required — add your own button or
+  service pointing at `/pgp.asc`.
 - **Tiny and dependency-light** — two runtime dependencies, no build step,
   TypeScript run directly by Node.
 - **Hardened container** — non-root, read-only root filesystem, `cap_drop: ALL`,
@@ -174,6 +181,7 @@ The panel covers:
 | **Preview** | Generate a 1200×630 social preview card (name, tagline, avatar on the accent colour) shown when your page is shared, or upload your own |
 | **Favicon** | Upload a browser-tab icon (centre-cropped to a 512×512 PNG in your browser) |
 | **Background** | Per-theme background image with opacity, a solid colour behind it, and size/position/tiling/scroll options |
+| **OpenPGP** | Paste an ASCII-armored public key to publish it at `/pgp.asc` and via Web Key Directory (private keys are rejected) |
 | **Links** | Add, edit, delete, and drag-to-reorder your link buttons, with an optional "more info" description shown in a hover card and an optional short-link slug |
 | **Backup & restore** | Download or restore the whole profile as a `.tar.gz` |
 | **Security** | Change your admin password (signs out other sessions) |
@@ -203,8 +211,8 @@ URL.
 
 - Slugs are 1–32 characters: lowercase letters, numbers, and inner hyphens.
   Input is trimmed and lowercased.
-- A slug must be unique across links. `admin`, `login`, `logout`, `health`, and
-  `assets` are reserved so a short link can never shadow an app route.
+- A slug must be unique across links. `admin`, `login`, `logout`, `health`,
+  `assets`, and `pgp` are reserved so a short link can never shadow an app route.
 - The editor checks availability when you leave the field and again on **Save
   link**; a duplicate is not saved.
 - There is no separate short-link screen. The slug belongs to its link, so

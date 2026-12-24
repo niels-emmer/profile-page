@@ -6,11 +6,12 @@ import { test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { BackupError, buildBackup, restoreBackup } from '../src/backup.ts';
 import { loadConfig, type Config } from '../src/config.ts';
-import { createLink, getProfile, getTheme, listLinks, openDatabase, saveProfile, saveTheme } from '../src/db.ts';
+import { createLink, getPgpKey, getProfile, getTheme, listLinks, openDatabase, savePgpKey, saveProfile, saveTheme } from '../src/db.ts';
 import { DEFAULT_ENTITY, DEFAULT_THEME } from '../src/defaults.ts';
 import { createTar, readTar } from '../src/tar.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { NewLink, SeedFile } from '../src/types.ts';
+import { makeTestPublicKey } from './helpers.ts';
 
 const PNG = Buffer.from(
   '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63fcffff3f0300050001a5f645400000000049454e44ae426082',
@@ -134,6 +135,21 @@ test('backup round-trips per-theme background settings', () => {
     assert.equal(bg.attachment, 'fixed');
     assert.equal(bg.color, '#112233');
     assert.equal(bg.opacity, 45);
+  } finally {
+    dispose(source);
+    dispose(target);
+  }
+});
+
+test('backup round-trips the OpenPGP public key', () => {
+  const source = makeFixture();
+  const target = makeFixture();
+  try {
+    const { armored } = makeTestPublicKey('backup@example.com');
+    savePgpKey(source.db, armored);
+    const archive = buildBackup(source.db, source.config.uploadsDir);
+    restoreBackup(target.db, target.config.uploadsDir, archive);
+    assert.equal(getPgpKey(target.db), armored);
   } finally {
     dispose(source);
     dispose(target);

@@ -91,3 +91,73 @@ export async function login(
 }
 
 export { FORM_HEADERS };
+
+function crc24(data: Uint8Array): number {
+  let crc = 0xb704ce;
+  for (const byte of data) {
+    crc ^= byte << 16;
+    for (let i = 0; i < 8; i++) {
+      crc <<= 1;
+      if ((crc & 0x1000000) !== 0) crc ^= 0x1864cfb;
+    }
+  }
+  return crc & 0xffffff;
+}
+
+/** New-format OpenPGP packet with a plain (non-partial) length header. */
+function pgpPacket(tag: number, body: Uint8Array): Uint8Array {
+  const length = body.length;
+  const header: number[] = [0xc0 | tag];
+  if (length < 192) {
+    header.push(length);
+  } else if (length < 8384) {
+    const adjusted = length - 192;
+    header.push((adjusted >> 8) + 192, adjusted & 0xff);
+  } else {
+    header.push(
+      255,
+      (length >>> 24) & 0xff,
+      (length >>> 16) & 0xff,
+      (length >>> 8) & 0xff,
+      length & 0xff,
+    );
+  }
+  return Uint8Array.from([...header, ...body]);
+}
+
+/** Wrap raw OpenPGP packets in ASCII armor with the RFC 4880 CRC24 checksum. */
+export function armorBlock(kind: string, binary: Uint8Array): string {
+  const base64 = Buffer.from(binary).toString('base64');
+  const lines = base64.match(/.{1,64}/g) ?? [];
+  const crc = crc24(binary);
+  const checksum = Buffer.from([(crc >> 16) & 0xff, (crc >> 8) & 0xff, crc & 0xff]).toString(
+    'base64',
+  );
+  return [
+    `-----BEGIN PGP ${kind}-----`,
+    '',
+    ...lines,
+    `=${checksum}`,
+    `-----END PGP ${kind}-----`,
+    '',
+  ].join('\n');
+}
+
+/**
+ * A minimal, self-contained OpenPGP public key for tests: one Public-Key
+ * packet (v4) followed by one User ID packet per email address.
+ */
+export function makeTestPublicKey(
+  email = 'test@example.com',
+  extraEmails: string[] = [],
+): { armored: string; binary: Uint8Array } {
+  const publicKeyBody = Uint8Array.from([
+    4, 0x00, 0x00, 0x00, 0x00, 1, 0x00, 0x01, 0x03, 0x01, 0x00, 0x01,
+  ]);
+  const userIds = [email, ...extraEmails].map((address) =>
+    Uint8Array.from(Buffer.from(`Test User <${address}>`, 'utf8')),
+  );
+  const parts = [pgpPacket(6, publicKeyBody), ...userIds.map((body) => pgpPacket(13, body))];
+  const binary = Uint8Array.from(parts.flatMap((part) => [...part]));
+  return { armored: armorBlock('PUBLIC KEY BLOCK', binary), binary };
+}

@@ -29,6 +29,7 @@ import {
   deleteLink,
   getEntity,
   getLinkByShortlink,
+  getPgpKey,
   getProfile,
   getProfileUpdatedAt,
   getTheme,
@@ -36,11 +37,18 @@ import {
   reorderLinks,
   saveAuth,
   saveEntity,
+  savePgpKey,
   saveProfile,
   saveTheme,
   updateLink,
   type AuthRecord,
 } from './db.ts';
+import {
+  PgpError,
+  normalizeArmoredKey,
+  parseArmoredPublicKey,
+  wkdEntries,
+} from './pgp.ts';
 import {
   renderAdminPage,
   renderLlmsTxt,
@@ -114,6 +122,7 @@ function rootFileMime(name: string): string {
 
 const LOGIN_BODY_LIMIT = 16 * 1024;
 const TEXT_BODY_LIMIT = 64 * 1024;
+const PGP_BODY_LIMIT = 512 * 1024;
 const AVATAR_BODY_LIMIT = 6 * 1024 * 1024;
 const IMAGE_BODY_LIMIT = 6 * 1024 * 1024;
 const BACKGROUND_BODY_LIMIT = MAX_BACKGROUND_BYTES + 1024 * 1024;
@@ -298,14 +307,53 @@ export function createApp(deps: AppDeps): Hono {
     };
   }
 
+  /**
+   * Resolve a WKD lookup to the owner's binary public key. The hash and
+   * (for the advanced method) the email domain must match a User ID email on
+   * the key; everything else is a 404, so the directory cannot be enumerated.
+   */
+  function wkdKeyResponse(
+    c: Context,
+    hash: string,
+    domain?: string,
+  ): Response | Promise<Response> {
+    const key = getPgpKey(db);
+    if (key === null) return c.notFound();
+    let parsed;
+    try {
+      parsed = parseArmoredPublicKey(key);
+    } catch {
+      return c.notFound();
+    }
+    const match = wkdEntries(parsed.emails).find(
+      (entry) =>
+        entry.hash === hash &&
+        (domain === undefined || entry.domain === domain.toLowerCase()),
+    );
+    if (match === undefined) return c.notFound();
+    c.header('Content-Type', 'application/octet-stream');
+    c.header('Access-Control-Allow-Origin', '*');
+    return c.body(new Uint8Array(parsed.binary));
+  }
+
+  function wkdPolicyResponse(c: Context): Response | Promise<Response> {
+    if (getPgpKey(db) === null) return c.notFound();
+    // A zero-length policy file is sufficient when there are no policy flags.
+    c.header('Content-Type', 'text/plain; charset=utf-8');
+    c.header('Access-Control-Allow-Origin', '*');
+    return c.body('');
+  }
+
   /* -------------------------------- public ------------------------------- */
 
   app.get('/health', (c) => c.text('ok'));
 
   app.get('/', (c) => {
+    const hasPgpKey = getPgpKey(db) !== null;
     c.header(
       'Link',
-      '</contact.vcf>; rel="alternate"; type="text/vcard", </contact.json>; rel="alternate"; type="application/json"',
+      '</contact.vcf>; rel="alternate"; type="text/vcard", </contact.json>; rel="alternate"; type="application/json"' +
+        (hasPgpKey ? ', </pgp.asc>; rel="alternate"; type="application/pgp-keys"' : ''),
     );
     return c.html(
       renderProfilePage({
@@ -313,6 +361,7 @@ export function createApp(deps: AppDeps): Hono {
         links: listLinks(db),
         theme: getTheme(db),
         entity: getEntity(db),
+        hasPgpKey,
         baseUrl: requestBaseUrl(c),
       }),
     );
@@ -330,7 +379,15 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get('/llms.txt', (c) => {
     c.header('Content-Type', 'text/plain; charset=utf-8');
-    return c.body(renderLlmsTxt(getProfile(db), listLinks(db), requestBaseUrl(c), getEntity(db)));
+    return c.body(
+      renderLlmsTxt(
+        getProfile(db),
+        listLinks(db),
+        requestBaseUrl(c),
+        getEntity(db),
+        getPgpKey(db) !== null,
+      ),
+    );
   });
 
   app.get('/contact.vcf', (c) => {
@@ -338,14 +395,29 @@ export function createApp(deps: AppDeps): Hono {
     c.header('Content-Type', 'text/vcard; charset=utf-8');
     c.header('Content-Disposition', `attachment; filename="${vcardSlug(profile.name)}.vcf"`);
     return c.body(
-      renderVCard(profile, listLinks(db), requestBaseUrl(c), getProfileUpdatedAt(db), getEntity(db)),
+      renderVCard(
+        profile,
+        listLinks(db),
+        requestBaseUrl(c),
+        getProfileUpdatedAt(db),
+        getEntity(db),
+        getPgpKey(db) !== null,
+      ),
     );
   });
 
   app.get('/contact.json', (c) => {
     c.header('Content-Type', 'application/json; charset=utf-8');
     c.header('Access-Control-Allow-Origin', '*');
-    return c.body(renderContactJson(getProfile(db), listLinks(db), requestBaseUrl(c), getEntity(db)));
+    return c.body(
+      renderContactJson(
+        getProfile(db),
+        listLinks(db),
+        requestBaseUrl(c),
+        getEntity(db),
+        getPgpKey(db) !== null,
+      ),
+    );
   });
 
   app.get('/.well-known/webfinger', (c) => {
@@ -354,12 +426,40 @@ export function createApp(deps: AppDeps): Hono {
     if (resource === undefined || resource.length === 0) {
       return c.text('Missing resource parameter', 400);
     }
-    const jrd = renderWebFinger(getProfile(db), listLinks(db), requestBaseUrl(c), resource);
+    const jrd = renderWebFinger(
+      getProfile(db),
+      listLinks(db),
+      requestBaseUrl(c),
+      resource,
+      getPgpKey(db) !== null,
+    );
     if (jrd === undefined) return c.notFound();
     c.header('Content-Type', 'application/jrd+json; charset=utf-8');
     c.header('Access-Control-Allow-Origin', '*');
     return c.body(jrd);
   });
+
+  /* ------------------------- OpenPGP / WKD ------------------------------- */
+
+  // The owner's ASCII-armored public key, at a fixed path.
+  app.get('/pgp.asc', (c) => {
+    const key = getPgpKey(db);
+    if (key === null) return c.notFound();
+    c.header('Content-Type', 'application/pgp-keys; charset=utf-8');
+    c.header('Access-Control-Allow-Origin', '*');
+    return c.body(key);
+  });
+
+  // Web Key Directory (draft-koch-openpgp-webkey-service): direct and advanced
+  // discovery, plus the policy file that the spec requires when WKD is offered.
+  app.get('/.well-known/openpgpkey/policy', (c) => wkdPolicyResponse(c));
+  app.get('/.well-known/openpgpkey/hu/:hash', (c) =>
+    wkdKeyResponse(c, c.req.param('hash')),
+  );
+  app.get('/.well-known/openpgpkey/:domain/policy', (c) => wkdPolicyResponse(c));
+  app.get('/.well-known/openpgpkey/:domain/hu/:hash', (c) =>
+    wkdKeyResponse(c, c.req.param('hash'), c.req.param('domain')),
+  );
 
   /* --------------------------------- auth -------------------------------- */
 
@@ -469,12 +569,23 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get('/admin', (c) => {
     const error = c.req.query('error');
+    const pgpKey = getPgpKey(db);
+    let pgpWkd: Array<{ email: string; hash: string; domain: string }> = [];
+    if (pgpKey !== null) {
+      try {
+        pgpWkd = wkdEntries(parseArmoredPublicKey(pgpKey).emails);
+      } catch {
+        pgpWkd = [];
+      }
+    }
     return c.html(
       renderAdminPage({
         profile: getProfile(db),
         links: listLinks(db),
         theme: getTheme(db),
         entity: getEntity(db),
+        pgpKey: pgpKey ?? '',
+        pgpWkd,
         csrfToken: ensureCsrf(c),
         saved: c.req.query('ok') !== undefined,
         passwordManagedByEnv: config.adminPassword !== undefined,
@@ -523,6 +634,26 @@ export function createApp(deps: AppDeps): Hono {
       email,
       telephone,
     });
+    return c.redirect('/admin?ok=1');
+  });
+
+  app.post('/admin/pgp', bodyLimit({ maxSize: PGP_BODY_LIMIT }), async (c) => {
+    const body = await c.req.parseBody();
+    if (!csrfOk(c, formField(body, 'csrf'))) return c.text('Invalid CSRF token', 403);
+
+    const raw = formField(body, 'pgpKey');
+    if (raw.trim().length === 0) {
+      savePgpKey(db, null);
+      return c.redirect('/admin?ok=1');
+    }
+    try {
+      const armored = normalizeArmoredKey(raw);
+      parseArmoredPublicKey(armored);
+      savePgpKey(db, armored);
+    } catch (error) {
+      const message = error instanceof PgpError ? error.message : 'Invalid public key.';
+      return c.redirect(`/admin?error=${encodeURIComponent(message)}`);
+    }
     return c.redirect('/admin?ok=1');
   });
 

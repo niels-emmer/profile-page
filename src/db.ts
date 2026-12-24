@@ -388,6 +388,18 @@ export function saveEntity(db: DatabaseSync, entity: EntitySettings): void {
   setSetting(db, 'entity.telephone', entity.telephone);
 }
 
+/* ------------------------------- openpgp ------------------------------- */
+
+/** The owner's ASCII-armored OpenPGP public key, or null when none is set. */
+export function getPgpKey(db: DatabaseSync): string | null {
+  const value = getSetting(db, 'pgp.publicKey');
+  return value !== undefined && value.length > 0 ? value : null;
+}
+
+export function savePgpKey(db: DatabaseSync, armored: string | null): void {
+  setSetting(db, 'pgp.publicKey', armored ?? '');
+}
+
 /* -------------------------------- auth --------------------------------- */
 
 export interface AuthRecord {
