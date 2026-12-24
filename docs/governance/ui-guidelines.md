@@ -130,12 +130,13 @@ Variables set per request in a `<style>` block emitted by `render.ts`:
   the rendered "more info" description, and a footer with plain `Open:` text
   followed by the URL as a link (without its scheme, like the QR modal; dashed
   underline that turns solid on hover). It appears on
-  hover after a 0.6s delay and lingers 0.8s after the pointer leaves; an invisible
-  bridge over the gap lets the pointer travel from the button into the card.
+  hover after a 0.6s delay, fades in and out over 0.35s, and lingers 0.8s after
+  the pointer leaves; an invisible bridge over the gap lets the pointer travel
+  from the button into the card.
   Keyboard focus shows it immediately, and it is only revealed under
   `@media (hover: hover)`, so touch devices keep plain tap-to-open. The overlay is
-  absolutely positioned (no layout shift); the card uses a slightly translucent,
-  blurred theme-following surface plus `--fg`, caps its width to the viewport and
+  absolutely positioned (no layout shift); the card uses a translucent (0.78
+  alpha), blurred theme-following surface plus `--fg`, caps its width to the viewport and
   its description height, and raises the hovered row's `z-index` above the next
   button. Long descriptions scroll inside the card; reduced-motion drops the
   transition. Public hover-card classes are namespaced `link-hover-*`:
