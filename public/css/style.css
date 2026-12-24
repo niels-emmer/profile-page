@@ -438,9 +438,9 @@ button {
   box-sizing: border-box;
   border: 1px solid rgba(0, 0, 0, 0.12);
   border-radius: 12px;
-  /* A slightly translucent surface (with a blur) lets the page show through
-     while keeping the copy readable. */
-  background: rgba(255, 255, 255, 0.9);
+  /* A translucent surface (with a blur) lets the page show through while
+     keeping the copy readable. */
+  background: rgba(255, 255, 255, 0.78);
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
   color: var(--fg);
@@ -452,7 +452,7 @@ button {
   /* The base state is the hidden state, so this delay sets how long the card
      lingers after the pointer leaves. The hover state below uses a shorter
      delay before it appears. */
-  transition: opacity 0.15s, transform 0.15s, visibility 0.15s;
+  transition: opacity 0.35s, transform 0.35s, visibility 0.35s;
   transition-delay: 0.8s;
 }
 
@@ -471,13 +471,13 @@ button {
 /* The card surface follows the page theme, like the QR modal panel. */
 :root[data-theme='dark'] .link-hover-card {
   border-color: rgba(255, 255, 255, 0.14);
-  background: rgba(21, 24, 38, 0.9);
+  background: rgba(21, 24, 38, 0.78);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) .link-hover-card {
     border-color: rgba(255, 255, 255, 0.14);
-    background: rgba(21, 24, 38, 0.9);
+    background: rgba(21, 24, 38, 0.78);
     box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
   }
 }
