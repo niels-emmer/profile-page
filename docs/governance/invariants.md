@@ -221,7 +221,7 @@ asset (MIT), recorded in [THIRD-PARTY.md](../THIRD-PARTY.md).
 
 A link's optional `shortlink` resolves at the site root (`GET /<slug>`). Slugs
 must be validated (`shortlinkProblem`), unique across links, and never equal a
-path the app owns (`admin`, `login`, `logout`, `health`, `assets`). **Adding a new
+path the app owns (`admin`, `login`, `logout`, `health`, `assets`, `pgp`). **Adding a new
 plain top-level route means adding it to `RESERVED_SHORTLINKS` in
 `src/validate.ts`.**
 

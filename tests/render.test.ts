@@ -661,3 +661,51 @@ test('renderProfilePage omits the QR feature when the URL cannot be encoded', ()
   assert.doesNotMatch(html, /data-qr-open/);
   assert.match(html, /<img alt="avatar" id="avatar" class="rounded-avatar fadein u-photo"/);
 });
+
+test('renderProfilePage links the OpenPGP key only when one is set', () => {
+  const withKey = renderProfilePage({
+    profile,
+    links: [link],
+    theme,
+    hasPgpKey: true,
+    baseUrl: 'https://example.com',
+  });
+  assert.match(
+    withKey,
+    /<link rel="alternate" type="application\/pgp-keys" href="\/pgp\.asc">/,
+  );
+  const without = renderProfilePage({ profile, links: [link], theme, baseUrl: 'https://example.com' });
+  assert.doesNotMatch(without, /pgp\.asc/);
+});
+
+test('renderLlmsTxt lists the OpenPGP key only when one is set', () => {
+  const withKey = renderLlmsTxt(profile, [link], 'https://example.com', undefined, true);
+  assert.match(withKey, /- OpenPGP key: https:\/\/example\.com\/pgp\.asc/);
+  const without = renderLlmsTxt(profile, [link], 'https://example.com');
+  assert.doesNotMatch(without, /pgp\.asc/);
+});
+
+test('renderAdminPage includes the OpenPGP key section', () => {
+  const html = renderAdminPage({
+    profile,
+    links: [link],
+    theme,
+    pgpKey: '-----BEGIN PGP PUBLIC KEY BLOCK-----\nfake\n-----END PGP PUBLIC KEY BLOCK-----\n',
+    pgpWkd: [
+      {
+        email: 'me@example.com',
+        hash: 'iy9q119eutrkn8s1mk4r39qejnbu3n5q',
+        domain: 'example.com',
+      },
+    ],
+    csrfToken: 'token-123',
+    saved: false,
+    passwordManagedByEnv: false,
+    baseUrl: 'https://example.com',
+  });
+  assert.match(html, /<a class="admin-nav-link" href="#pgp">OpenPGP<\/a>/);
+  assert.match(html, /action="\/admin\/pgp"/);
+  assert.match(html, /name="pgpKey"/);
+  assert.match(html, /https:\/\/example\.com\/pgp\.asc/);
+  assert.match(html, /\.well-known\/openpgpkey\/hu\/iy9q119eutrkn8s1mk4r39qejnbu3n5q/);
+});

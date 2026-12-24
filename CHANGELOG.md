@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **OpenPGP public key**: paste an ASCII-armored public key in the admin
+  **OpenPGP** section and it is published at `/pgp.asc` (`application/pgp-keys`).
+  Private keys, malformed armor, and non-public-key blocks are rejected. The key
+  is included in backups and the seed file (`pgpKey`).
+- **Web Key Directory**: `/.well-known/openpgpkey/hu/<hash>` (direct) and
+  `/.well-known/openpgpkey/<domain>/hu/<hash>` (advanced) serve the binary key
+  for email User IDs on the key per
+  draft-koch-openpgp-webkey-service, with `HEAD` support and an empty policy
+  file. The mail-based update protocol is not implemented.
+- **Key discovery**: when a key is set, `/contact.json`, `/contact.vcf`
+  (`KEY`), `/llms.txt`, `/.well-known/webfinger`, the homepage `<link
+  rel="alternate" type="application/pgp-keys">`, and the homepage `Link` header
+  point at `/pgp.asc`. The public page has no new visible UI.
+
 ### Removed
 
 - **Touch link-details sheet**: removed the mobile asterisk trigger, bottom

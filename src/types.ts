@@ -119,5 +119,7 @@ export interface SeedFile {
   profile: Profile;
   theme: ThemeSettings;
   entity: EntitySettings;
+  /** ASCII-armored OpenPGP public key, or empty/absent when none is set. */
+  pgpKey?: string;
   links: NewLink[];
 }

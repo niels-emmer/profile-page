@@ -17,6 +17,11 @@ SQLite schema, and the seed-file format.
 | `GET` | `/contact.vcf` | public | vCard 4.0 download (`text/vcard`, `Content-Disposition: attachment`) |
 | `GET` | `/contact.json` | public | JSON profile summary for agents (`Access-Control-Allow-Origin: *`) |
 | `GET` | `/.well-known/webfinger` | public | WebFinger JRD (RFC 7033) for `acct:me@<host>` / `acct:<slug>@<host>` / the base URL |
+| `GET` | `/pgp.asc` | public | ASCII-armored OpenPGP public key (`application/pgp-keys`); `404` when none is set |
+| `GET` | `/.well-known/openpgpkey/hu/<hash>` | public | Web Key Directory direct-method lookup; returns the binary key (`application/octet-stream`), supports `HEAD`, `404` on no match |
+| `GET` | `/.well-known/openpgpkey/policy` | public | Web Key Directory policy file (zero length); `404` when no key is set |
+| `GET` | `/.well-known/openpgpkey/<domain>/hu/<hash>` | public | WKD advanced-method lookup (matched against the email domain) |
+| `GET` | `/.well-known/openpgpkey/<domain>/policy` | public | WKD advanced-method policy file |
 | `GET` | `/login` | public | Login form (sets the CSRF cookie) |
 | `POST` | `/login` | public | Verify password; sets the session cookie; `302 /admin` |
 | `POST` | `/logout` | public | Clears the session cookie; `302 /login` |
@@ -26,6 +31,7 @@ SQLite schema, and the seed-file format.
 | `GET` | `/admin/shortlink/check` | session | Live short-link availability check (`slug`, optional `id`); returns JSON |
 | `POST` | `/admin/profile` | session + CSRF | Save the profile (name, tagline, description) |
 | `POST` | `/admin/identity` | session + CSRF | Save the identity facts (alternate name, job title, works for, alumni of, knows about, public email/phone) |
+| `POST` | `/admin/pgp` | session + CSRF | Save an ASCII-armored OpenPGP **public** key (empty clears it). Rejects private keys, malformed armor, non-public-key blocks, and keys without an email User ID. |
 | `POST` | `/admin/theme` | session + CSRF | Save the default theme mode, visitor toggle, and text colours (preserves favicon/background settings) |
 | `POST` | `/admin/avatar` | session + CSRF | Upload an avatar (multipart, max 6 MB body) |
 | `POST` | `/admin/ogimage` | session + CSRF | Upload the social preview image (multipart, max 6 MB body) |
@@ -58,7 +64,7 @@ A link may carry one optional `shortlink` slug. While set, `GET /<slug>` respond
 `302` with `Cache-Control: no-store` to the link's URL. Slugs are 1–32 characters
 of lowercase letters, digits, and inner hyphens (input is trimmed and lowercased),
 must be unique across links, and may not be `admin`, `login`, `logout`, `health`,
-or `assets` so they never shadow an app route. A 302 rather than a 301 is
+`assets`, or `pgp` so they never shadow an app route. A 302 rather than a 301 is
 deliberate: the owner can change the target or clear the slug.
 
 There is no separate short-link table or admin section. The slug lives on the
@@ -103,6 +109,20 @@ the repository.
   </contact.json>; rel="alternate"; type="application/json"` and one
   `<link rel="me">` per link. `/sitemap.xml` carries a `lastmod`, and `/llms.txt`
   carries a `Facts` block plus the machine endpoints.
+- **OpenPGP key and Web Key Directory** — an optional ASCII-armored public key
+  is edited in the admin **OpenPGP** section and published at `/pgp.asc`. When
+  set, `/contact.json` gains `pgpKey`, `/contact.vcf` gains a `KEY` property,
+  `/llms.txt`, `/.well-known/webfinger`, the homepage `<link rel="alternate"
+  type="application/pgp-keys">` and the homepage `Link` header point at it.
+  Following
+  [draft-koch-openpgp-webkey-service](https://www.ietf.org/archive/id/draft-koch-openpgp-webkey-service-19.html),
+  `/.well-known/openpgpkey/hu/<hash>` (direct) and
+  `/.well-known/openpgpkey/<domain>/hu/<hash>` (advanced) return the **binary**
+  key when the hash matches an email User ID on the key (and, for the advanced
+  path, its domain); `HEAD` is supported and the policy files are served (empty).
+  The hashed local-part is `zbase32(SHA-1(ascii-lower(local-part)))`. The
+  mail-based update protocol (`submission-address`) is not implemented — keys
+  are managed in the admin panel. The policy file is `404` until a key is set.
 
 ## Database schema
 
@@ -161,8 +181,11 @@ Theme values are stored under `theme.*` keys: `backgroundDark`, `backgroundLight
 
 Identity facts use the same table under `entity.*` keys: `alternateName`,
 `jobTitle`, `worksFor`, `alumniOf`, `knowsAbout`, `email`, and `telephone`
-(`alumniOf` and `knowsAbout` are newline-separated). Adding either group needs no
-schema migration — `settings` is a key/value table.
+(`alumniOf` and `knowsAbout` are newline-separated).
+
+The OpenPGP public key lives under `pgp.publicKey` (ASCII-armored, empty string
+when unset). Adding either group needs no schema migration — `settings` is a
+key/value table.
 
 ### `auth` (single row, `id = 1`)
 
@@ -261,6 +284,7 @@ idempotent and never overwrites existing content.
     "alumniOf": ["TU Delft"], "knowsAbout": ["Cloud", "Platform engineering"],
     "email": "me@example.com", "telephone": "+31 6 1234"
   },
+  "pgpKey": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n...\n-----END PGP PUBLIC KEY BLOCK-----\n",
   "links": [
     {
       "text": "Example", "url": "https://example.com", "newWindow": true,
@@ -277,20 +301,23 @@ idempotent and never overwrites existing content.
 Image paths in a seed file refer to files under `DATA_DIR/uploads/`; the JSON and
 the uploads must travel together. `backgroundImageDark` / `backgroundImageLight`,
 `ogImagePath`, `defaultMode`, `visitorToggle`, a link's `description` and
-`shortlink`, and the whole `entity` object are optional: older seed files without
-them are filled in with the defaults above (`entity` defaults to every field
-empty, a missing link description to an empty string, and a missing short link to
-`null`). A non-string link `description` or `shortlink` is rejected, and the
-description is normalised (CRLF to LF, control characters dropped) and capped at
-2000 characters. A short link is trimmed/lowercased, and the seed is rejected if
-it is malformed, reserved, or duplicated across links.
+`shortlink`, the whole `entity` object, and `pgpKey` are optional: older seed
+files without them are filled in with the defaults above (`entity` defaults to
+every field empty, a missing link description to an empty string, a missing
+short link to `null`, and a missing `pgpKey` to empty). A non-string link
+`description`, `shortlink`, or `pgpKey` is rejected, and the description is
+normalised (CRLF to LF, control characters dropped) and capped at 2000
+characters. A short link is trimmed/lowercased, and the seed is rejected if it
+is malformed, reserved, or duplicated across links. A non-empty `pgpKey` must be
+a valid ASCII-armored OpenPGP public key (validated the same way as the admin
+form).
 
 ## Backup archive format
 
 `GET /admin/backup` returns a gzip-compressed tar (`.tar.gz`) containing:
 
 ```
-seed.json          # the current profile, theme, identity, and links
+seed.json          # the current profile, theme, identity, pgpKey, and links
 uploads/<file>     # every file in DATA_DIR/uploads/
 ```
 

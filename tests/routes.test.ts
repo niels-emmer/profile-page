@@ -5,12 +5,13 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { deleteLink, ensureSeeded, getAuth, getEntity, getProfile, getTheme, listLinks, openDatabase } from '../src/db.ts';
+import { deleteLink, ensureSeeded, getAuth, getEntity, getPgpKey, getProfile, getTheme, listLinks, openDatabase, savePgpKey } from '../src/db.ts';
 import { ensureAuth, isDefaultPassword, verifyPassword } from '../src/auth.ts';
 import { loadConfig } from '../src/config.ts';
 import { createTar, readTar } from '../src/tar.ts';
 import { MAX_UPLOAD_BYTES } from '../src/upload.ts';
-import { FORM_HEADERS, cookieHeader, cookiesFrom, formBody, login, makeTestApp } from './helpers.ts';
+import { wkdHashForEmail } from '../src/pgp.ts';
+import { FORM_HEADERS, armorBlock, cookieHeader, cookiesFrom, formBody, login, makeTestApp, makeTestPublicKey } from './helpers.ts';
 
 const PNG = Buffer.from(
   '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63fcffff3f0300050001a5f645400000000049454e44ae426082',
@@ -654,7 +655,7 @@ test('short links must be unique and cannot shadow app routes', async (t) => {
   assert.equal(listLinks(ctx.db).length, 1);
 
   // Reserved paths and invalid formats are rejected without creating a link.
-  for (const bad of ['admin', 'login', 'logout', 'health', 'assets', 'Bad Slug', 'two_words', '-lead', 'a'.repeat(33)]) {
+  for (const bad of ['admin', 'login', 'logout', 'health', 'assets', 'pgp', 'Bad Slug', 'two_words', '-lead', 'a'.repeat(33)]) {
     const res = await save({ text: 'Bad', url: 'https://bad.example', shortlink: bad });
     assert.equal(res.status, 302, bad);
     assert.match(res.headers.get('location') ?? '', /error=/, bad);
@@ -1467,4 +1468,159 @@ test('reorder ignores duplicate ids', async (t) => {
   });
   assert.equal(res.status, 302);
   assert.deepEqual(listLinks(ctx.db).map((link) => link.id), before);
+});
+
+test('admin can publish an OpenPGP public key at /pgp.asc', async (t) => {
+  const ctx = makeTestApp();
+  t.after(() => ctx.cleanup());
+  assert.equal((await ctx.app.request('/pgp.asc')).status, 404);
+
+  const { csrf, session } = await login(ctx.app);
+  const headers = { cookie: `session=${session}; csrf=${csrf}`, ...FORM_HEADERS };
+  const { armored } = makeTestPublicKey('me@example.com');
+
+  const res = await ctx.app.request('/admin/pgp', {
+    method: 'POST',
+    headers,
+    body: formBody({ csrf, pgpKey: armored }),
+  });
+  assert.equal(res.status, 302);
+  assert.equal(getPgpKey(ctx.db), armored);
+
+  const served = await ctx.app.request('/pgp.asc');
+  assert.equal(served.status, 200);
+  assert.match(served.headers.get('content-type') ?? '', /application\/pgp-keys/);
+  assert.equal(await served.text(), armored);
+
+  // An empty submission clears the key.
+  const cleared = await ctx.app.request('/admin/pgp', {
+    method: 'POST',
+    headers,
+    body: formBody({ csrf, pgpKey: '   ' }),
+  });
+  assert.equal(cleared.status, 302);
+  assert.equal(getPgpKey(ctx.db), null);
+  assert.equal((await ctx.app.request('/pgp.asc')).status, 404);
+});
+
+test('admin rejects private, malformed, and CSRF-less OpenPGP key submissions', async (t) => {
+  const ctx = makeTestApp();
+  t.after(() => ctx.cleanup());
+  const { csrf, session } = await login(ctx.app);
+  const headers = { cookie: `session=${session}; csrf=${csrf}`, ...FORM_HEADERS };
+
+  const privateRes = await ctx.app.request('/admin/pgp', {
+    method: 'POST',
+    headers,
+    body: formBody({
+      csrf,
+      pgpKey: armorBlock('PRIVATE KEY BLOCK', makeTestPublicKey().binary),
+    }),
+  });
+  assert.equal(privateRes.status, 302);
+  assert.match(privateRes.headers.get('location') ?? '', /error=/);
+  assert.equal(getPgpKey(ctx.db), null);
+
+  const junkRes = await ctx.app.request('/admin/pgp', {
+    method: 'POST',
+    headers,
+    body: formBody({ csrf, pgpKey: 'not a key' }),
+  });
+  assert.equal(junkRes.status, 302);
+  assert.match(junkRes.headers.get('location') ?? '', /error=/);
+  assert.equal(getPgpKey(ctx.db), null);
+
+  const noCsrf = await ctx.app.request('/admin/pgp', {
+    method: 'POST',
+    headers: { cookie: `session=${session}; csrf=${csrf}`, ...FORM_HEADERS },
+    body: formBody({ csrf: 'wrong', pgpKey: makeTestPublicKey().armored }),
+  });
+  assert.equal(noCsrf.status, 403);
+  assert.equal(getPgpKey(ctx.db), null);
+});
+
+test('Web Key Directory serves the binary key for matching hashes (direct and advanced)', async (t) => {
+  const ctx = makeTestApp();
+  t.after(() => ctx.cleanup());
+  const { armored, binary } = makeTestPublicKey('joe.doe@example.org');
+  const hash = wkdHashForEmail('joe.doe@example.org');
+  assert.ok(hash !== undefined);
+
+  // No key configured: WKD is not advertised.
+  assert.equal((await ctx.app.request('/.well-known/openpgpkey/policy')).status, 404);
+  assert.equal((await ctx.app.request(`/.well-known/openpgpkey/hu/${hash}`)).status, 404);
+
+  savePgpKey(ctx.db, armored);
+
+  const direct = await ctx.app.request(`/.well-known/openpgpkey/hu/${hash}?l=joe.doe`);
+  assert.equal(direct.status, 200);
+  assert.match(direct.headers.get('content-type') ?? '', /application\/octet-stream/);
+  assert.deepEqual(new Uint8Array(await direct.arrayBuffer()), binary);
+
+  const head = await ctx.app.request(`/.well-known/openpgpkey/hu/${hash}`, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal((await head.arrayBuffer()).byteLength, 0);
+
+  const advanced = await ctx.app.request(`/.well-known/openpgpkey/example.org/hu/${hash}`);
+  assert.equal(advanced.status, 200);
+  assert.deepEqual(new Uint8Array(await advanced.arrayBuffer()), binary);
+  assert.equal(
+    (await ctx.app.request(`/.well-known/openpgpkey/other.org/hu/${hash}`)).status,
+    404,
+  );
+
+  assert.equal(
+    (await ctx.app.request('/.well-known/openpgpkey/hu/00000000000000000000000000000000')).status,
+    404,
+  );
+
+  const directPolicy = await ctx.app.request('/.well-known/openpgpkey/policy');
+  assert.equal(directPolicy.status, 200);
+  assert.equal(await directPolicy.text(), '');
+  assert.equal((await ctx.app.request('/.well-known/openpgpkey/example.org/policy')).status, 200);
+  // The mail-based update protocol is not implemented.
+  assert.equal((await ctx.app.request('/.well-known/openpgpkey/submission-address')).status, 404);
+});
+
+test('public discovery endpoints advertise the OpenPGP key when set', async (t) => {
+  const ctx = makeTestApp();
+  t.after(() => ctx.cleanup());
+  const { armored } = makeTestPublicKey('me@example.com');
+  savePgpKey(ctx.db, armored);
+
+  const contact = JSON.parse(await (await ctx.app.request('/contact.json')).text()) as {
+    pgpKey?: string;
+  };
+  assert.equal(contact.pgpKey, 'http://localhost/pgp.asc');
+
+  const vcf = await (await ctx.app.request('/contact.vcf')).text();
+  assert.match(vcf, /KEY;MEDIATYPE=application\/pgp-keys:http:\/\/localhost\/pgp\.asc/);
+
+  const llms = await (await ctx.app.request('/llms.txt')).text();
+  assert.match(llms, /OpenPGP key: http:\/\/localhost\/pgp\.asc/);
+
+  const wf = await ctx.app.request('/.well-known/webfinger?resource=acct:me@localhost');
+  assert.equal(wf.status, 200);
+  const jrd = JSON.parse(await wf.text()) as {
+    links: Array<{ rel: string; type?: string; href: string }>;
+  };
+  assert.ok(
+    jrd.links.some((link) => link.type === 'application/pgp-keys' && /\/pgp\.asc$/.test(link.href)),
+  );
+
+  const homeRes = await ctx.app.request('/');
+  assert.match(
+    homeRes.headers.get('link') ?? '',
+    /<\/pgp\.asc>; rel="alternate"; type="application\/pgp-keys"/,
+  );
+  assert.match(
+    await homeRes.text(),
+    /<link rel="alternate" type="application\/pgp-keys" href="\/pgp\.asc">/,
+  );
+
+  // Without a key, none of these are emitted.
+  savePgpKey(ctx.db, null);
+  assert.doesNotMatch(await (await ctx.app.request('/')).text(), /pgp\.asc/);
+  assert.doesNotMatch(await (await ctx.app.request('/llms.txt')).text(), /pgp\.asc/);
+  assert.doesNotMatch(await (await ctx.app.request('/contact.vcf')).text(), /pgp\.asc/);
 });

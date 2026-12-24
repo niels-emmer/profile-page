@@ -128,6 +128,8 @@ export interface PageContext {
   theme: ThemeSettings;
   /** Extra identity facts; omitted means none. */
   entity?: EntitySettings;
+  /** Whether an OpenPGP public key is published at `/pgp.asc`. */
+  hasPgpKey?: boolean;
   baseUrl: string;
 }
 
@@ -307,6 +309,7 @@ ${familyName.length > 0 ? `<meta property="profile:last_name" content="${escapeH
 <link rel="canonical" href="${escapeHtml(baseUrl)}/">
 <link rel="alternate" type="text/vcard" href="/contact.vcf">
 <link rel="alternate" type="application/json" href="/contact.json">
+${ctx.hasPgpKey === true ? '<link rel="alternate" type="application/pgp-keys" href="/pgp.asc">' : ''}
 ${links.map((link) => `<link rel="me" href="${escapeHtml(link.url)}">`).join('\n')}
 <link rel="icon" type="${imageMime(theme.faviconPath)}" href="${escapeHtml(theme.faviconPath)}">
 <link rel="apple-touch-icon" href="${escapeHtml(theme.faviconPath)}">
@@ -378,6 +381,7 @@ export function renderLlmsTxt(
   links: Link[],
   baseUrl: string,
   entity: EntitySettings = DEFAULT_ENTITY,
+  hasPgpKey = false,
 ): string {
   const summary = markdownInline(`${profile.tagline} ${profile.description}`);
   const description = profile.description.replace(/\r\n?/g, '\n').trim();
@@ -405,6 +409,11 @@ export function renderLlmsTxt(
       return `- [${markdownInline(link.text)}](${link.url})${note.length > 0 ? ` — ${note}` : ''}`;
     })
     .join('\n');
+  const machine =
+    `- vCard: ${baseUrl}/contact.vcf\n` +
+    `- JSON: ${baseUrl}/contact.json\n` +
+    `- WebFinger: ${baseUrl}/.well-known/webfinger\n` +
+    (hasPgpKey ? `- OpenPGP key: ${baseUrl}/pgp.asc\n` : '');
   return (
     `# ${markdownInline(profile.name)}\n\n` +
     `> ${summary}\n\n` +
@@ -414,9 +423,7 @@ export function renderLlmsTxt(
     '## Links\n\n' +
     `${linkLines}\n\n` +
     '## Machine-readable\n\n' +
-    `- vCard: ${baseUrl}/contact.vcf\n` +
-    `- JSON: ${baseUrl}/contact.json\n` +
-    `- WebFinger: ${baseUrl}/.well-known/webfinger\n`
+    machine
   );
 }
 
@@ -498,6 +505,10 @@ export interface AdminContext {
   theme: ThemeSettings;
   /** Extra identity facts; omitted means none. */
   entity?: EntitySettings;
+  /** ASCII-armored OpenPGP public key (empty when none is set). */
+  pgpKey?: string;
+  /** WKD lookup entries derived from the key's email User IDs. */
+  pgpWkd?: Array<{ email: string; hash: string; domain: string }>;
   csrfToken: string;
   saved: boolean;
   error?: string;
@@ -869,6 +880,42 @@ function securitySection(csrfToken: string, passwordManagedByEnv: boolean): stri
   </section>`;
 }
 
+function pgpSection(
+  pgpKey: string,
+  wkd: Array<{ email: string; hash: string; domain: string }>,
+  csrfToken: string,
+  baseUrl?: string,
+): string {
+  const origin = (baseUrl ?? '').replace(/\/+$/, '');
+  const status =
+    pgpKey.length > 0
+      ? `<p class="admin-muted">Published at <a class="admin-link" href="/pgp.asc">${escapeHtml(`${origin}/pgp.asc`)}</a>.</p>` +
+        (wkd.length > 0
+          ? `<div class="admin-subsection">
+      <h3 class="admin-subsection-title">Web Key Directory</h3>
+      <p class="admin-subsection-description">The key is discoverable for the email addresses in its User IDs.</p>
+      ${wkd
+        .map(
+          (entry) =>
+            `<p class="admin-muted">${escapeHtml(entry.email)} — ${escapeHtml(`${origin}/.well-known/openpgpkey/hu/${entry.hash}`)}</p>`,
+        )
+        .join('\n      ')}
+    </div>`
+          : '<p class="admin-muted">No email address was found in the key\'s User IDs, so Web Key Directory lookup is unavailable until the key carries one.</p>')
+      : '';
+  return `<section id="pgp" class="admin-card">
+    ${cardHeader('OpenPGP key', 'Paste your ASCII-armored public key. It is published at /pgp.asc and through Web Key Directory (/.well-known/openpgpkey). Never paste a private key.')}
+    <form method="post" action="/admin/pgp" class="admin-form">
+      <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
+      <label class="admin-field">Public key
+        <textarea name="pgpKey" rows="8" spellcheck="false" autocomplete="off" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----">${escapeHtml(pgpKey)}</textarea>
+      </label>
+      ${status}
+      <div class="admin-actions"><button type="submit" class="admin-button">Save key</button></div>
+    </form>
+  </section>`;
+}
+
 function identitySection(entity: EntitySettings, csrfToken: string): string {
   return `<section id="identity" class="admin-card">
     ${cardHeader('Identity & discoverability', 'Optional facts that help search engines and AI assistants describe you correctly. They are published as structured data (schema.org), in the contact card, and in llms.txt. Leave any field blank to omit it.')}
@@ -940,6 +987,7 @@ export function renderAdminPage(ctx: AdminContext): string {
       <nav class="admin-nav-list">
         <a class="admin-nav-link" href="#profile">Profile</a>
         <a class="admin-nav-link" href="#identity">Identity</a>
+        <a class="admin-nav-link" href="#pgp">OpenPGP</a>
         <a class="admin-nav-link" href="#theme">Theme</a>
         <a class="admin-nav-link" href="#avatar">Avatar</a>
         <a class="admin-nav-link" href="#preview">Preview</a>
@@ -966,6 +1014,8 @@ export function renderAdminPage(ctx: AdminContext): string {
   </section>
 
   ${identitySection(entity, csrfToken)}
+
+  ${pgpSection(ctx.pgpKey ?? '', ctx.pgpWkd ?? [], csrfToken, ctx.baseUrl)}
 
   ${themeSection(theme, csrfToken)}
 

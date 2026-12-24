@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadConfig } from '../src/config.ts';
-import { getEntity, getProfile, getTheme, listLinks, openDatabase } from '../src/db.ts';
+import { getEntity, getPgpKey, getProfile, getTheme, listLinks, openDatabase } from '../src/db.ts';
 import { applySeed, parseSeed, validateSeed } from '../src/seed-file.ts';
 import type { SeedFile } from '../src/types.ts';
 import { MAX_LINK_DESCRIPTION } from '../src/validate.ts';
+import { makeTestPublicKey } from './helpers.ts';
 
 const seed: SeedFile = {
   profile: {
@@ -333,4 +334,30 @@ test('validateSeed rejects invalid, reserved, and duplicate short links', () => 
       }),
     /Duplicate/,
   );
+});
+
+test('seed pgpKey is validated and applied, and older seeds default to none', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pp-seed-'));
+  const config = loadConfig({ DATA_DIR: dir });
+  const db = openDatabase(config);
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const { armored } = makeTestPublicKey('seed@example.com');
+
+  const parsed = parseSeed({ ...seed, pgpKey: armored });
+  validateSeed(parsed);
+  applySeed(db, parsed);
+  assert.equal(getPgpKey(db), armored);
+
+  // Older seeds without pgpKey clear the stored key.
+  const legacy = parseSeed(seed);
+  assert.equal(legacy.pgpKey, '');
+  validateSeed(legacy);
+  applySeed(db, legacy);
+  assert.equal(getPgpKey(db), null);
+
+  assert.throws(() => parseSeed({ ...seed, pgpKey: 42 }), /pgpKey/);
+  assert.throws(() => validateSeed({ ...seed, pgpKey: 'not a key' }), /OpenPGP public key/);
 });

@@ -292,7 +292,7 @@ link" a duplicate. `GET /<slug>` responds `302` with `Cache-Control: no-store`
 to the link's URL, and the route sits immediately before the root-file handler
 so real routes always win. Slugs are 1–32 lowercase letters, digits, and inner
 hyphens; they are normalised (trimmed/lowercased), must be unique across links,
-and may not shadow app routes (`admin`, `login`, `logout`, `health`, `assets`).
+and may not shadow app routes (`admin`, `login`, `logout`, `health`, `assets`, `pgp`).
 The editor checks availability on blur through
 `GET /admin/shortlink/check` and the save route validates again as the
 authoritative gate. There is no separate table, admin section, or short-link
@@ -364,3 +364,31 @@ markup, styles, or script, and mobile returns to the original single
 tap-to-open interaction. Mobile visitors no longer see link descriptions, which
 is accepted. ADR-017 is superseded, and ADR-015's original touch behaviour is
 restored.
+
+---
+
+## ADR-019: OpenPGP public key and Web Key Directory
+
+**Context.** The owner wants their OpenPGP public key at a fixed URL
+(`/pgp.asc`) and discoverable by mail clients through the Web Key Directory
+(draft-koch-openpgp-webkey-service). The app is single-user and has no mail
+service, so the mail-based submission and confirmation protocol cannot run here.
+
+**Decision.** Store one ASCII-armored public key in the `settings` bag under
+`pgp.publicKey`, edited in an **OpenPGP** admin card. Saving validates the
+armor (CRC24) and packet stream, rejects private key material, and extracts
+email User IDs; `/pgp.asc` serves the armored key. WKD covers the key's User ID
+emails: `/.well-known/openpgpkey/hu/<hash>` (direct) and
+`/.well-known/openpgpkey/<domain>/hu/<hash>` (advanced) return the binary key
+when the hash matches (and, for the advanced path, the domain), with `HEAD`
+support and the required empty policy file. `submission-address` and the
+update protocol are deliberately not implemented. When set, the discovery
+surfaces point at `/pgp.asc` (`contact.json`, the vCard `KEY`, `llms.txt`,
+WebFinger, the homepage `<link rel="alternate">` and the `Link` header), and no
+visible front-page button is added.
+
+**Consequences.** Key material is owner-managed in the admin panel and travels
+with backup and seed (`pgpKey`). WKD hashes use
+`zbase32(SHA-1(ascii-lower(local-part)))` and the key is served unmodified; the
+spec's per-address User ID stripping is not performed because this is a
+single-owner key. No runtime dependency or schema migration is added.
