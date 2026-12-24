@@ -59,9 +59,10 @@ ORM, no query builder — parameterised SQL by hand.
 
 **Context.** A link-in-bio page is mostly static content with a small editor.
 
-**Decision.** Render HTML with template literals on the server. Ship one CSS file
-per surface and a little progressive-enhancement JS. No React/Vue/Svelte, no
-hydration, no SPA router.
+**Decision.** Render HTML with template literals on the server. Ship one
+hand-written CSS file per surface (plus the bundled Font Awesome stylesheet) and a
+little progressive-enhancement JS. No React/Vue/Svelte, no hydration, no SPA
+router.
 
 **Consequences.** Fast first paint, works without JS, trivial to host. Rich
 interactions (drag reorder, live previews) are written by hand.

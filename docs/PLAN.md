@@ -1,4 +1,10 @@
-# Remaining work
+# Build log (historical)
+
+> This file is the original build plan and verification record. It is
+> **historical**: for current behaviour see [README.md](../README.md),
+> [API.md](API.md), and [architecture.md](governance/architecture.md). Facts that
+> later changed have been corrected where they would mislead, but this is not the
+> primary reference.
 
 ## Status
 
@@ -23,7 +29,7 @@ Verified so far: `tsc --noEmit` clean; server boots; `/` and `/health` return 20
 
 - [x] scrypt password hashing via `node:crypto` (per-install random salt)
 - [x] HMAC-SHA256 signed session cookie: 7-day TTL, `HttpOnly`, `SameSite=Lax`, `Secure` when `SECURE_COOKIES=true`
-- [x] `ensureAuth()`: `ADMIN_PASSWORD` wins (re-hash if changed); otherwise generate a random password, log it once, persist hash + salt + session secret in the `auth` table
+- [x] `ensureAuth()`: `ADMIN_PASSWORD` (optional) wins (re-hash if changed); otherwise a fresh install starts with the bootstrap password `changeme` and forces a change at `/admin/set-password`, persisting hash + salt + session secret in the `auth` table
 - [x] `RateLimiter`: 5 attempts / 15 min per IP
 - [x] Routes: `GET /login`, `POST /login`, `POST /logout`
 - [x] `requireAuth` middleware: unauthenticated `/admin` → 302 `/login`
@@ -55,12 +61,12 @@ Audit result: PASSED, no Critical/High. Remediated in this phase:
 - `DATA_DIR=/data` set in the Dockerfile so it matches the compose volume mount.
 - `SECURE_COOKIES` defaults to `true` when `NODE_ENV=production`; `.env.example` sets it.
 - Password change now rotates the session secret, invalidating old sessions.
-- `faviconPath` and image-type `iconValue` restricted to local `/assets/` paths or http(s) URLs.
+- `faviconPath` and image-type `iconValue` restricted to local `/assets/` paths (invariant 11).
 - `blob:` added to CSP `img-src` (avatar preview); `bodyLimit` (6 MB) on the avatar route.
 
-Accepted (documented, not fixed): scrypt uses Node defaults (N=16384); generated
-password is logged once on first run; upload body is buffered before the size cap
-(authenticated admin only).
+Accepted (documented, not fixed): scrypt uses Node defaults (N=16384); the
+bootstrap password `changeme` works until the forced first change; upload bodies
+are buffered before the size cap (authenticated admin only).
 
 ## Phase 7 — Tests + docs
 
@@ -72,7 +78,8 @@ password is logged once on first run; upload body is buffered before the size ca
 Notes:
 - `src/server.ts` split into `src/app.ts` (testable `createApp` factory) + a thin
   `src/server.ts` bootstrap. Shared validation moved to `src/validate.ts`; seed
-  loading moved to `src/seed-file.ts`. 49 tests pass via `npm test`.
+  loading moved to `src/seed-file.ts`. At the time, 49 tests passed via
+  `npm test` (the suite has grown since).
 - **Migration gap at the time:** `CREATE TABLE IF NOT EXISTS` does not add
   columns to an existing database, so an older `profile.db` broke on a schema
   change. **Resolved:** `migrateSchema` now performs idempotent additive
@@ -140,9 +147,9 @@ Intentional deltas (not reproduced):
 Admin panel feature (not in the original plan):
 
 - `GET /admin/backup` — streams a `.tar.gz` of `seed.json` (profile, theme,
-  links) plus every file in `uploads/`.
+  identity, OpenPGP key, links) plus every file in `uploads/`.
 - `POST /admin/restore` — validates an uploaded archive in full, then replaces
-  the profile, theme, links, and images.
+  the profile, theme, identity, OpenPGP key, links, and images.
 - `src/tar.ts` — dependency-free ustar reader/writer (keeps runtime deps at 2).
 - `src/backup.ts` — `buildBackup` / `restoreBackup`.
 - `src/upload.ts` — `isSvg` / `sanitizeSvg` for restored SVG icons.
@@ -165,12 +172,28 @@ Per-link shareable slugs (not in the original plan):
   blur check, and `POST /admin/links` re-validates format, reserved paths, and
   uniqueness.
 - `GET /<slug>` redirects `302` (`Cache-Control: no-store`) to the link's URL.
-  Reserved paths (`admin`, `login`, `logout`, `health`, `assets`) cannot be used.
+  Reserved paths (`admin`, `login`, `logout`, `health`, `assets`, `pgp`) cannot
+  be used.
 - Editing, clearing, or deleting a link frees its slug; the public button and
   the hover card's `Open:` footer show the short link while active.
 - Seed/backup validation rejects malformed, reserved, and duplicate slugs. Tests
   cover the redirect lifecycle, uniqueness, reserved names, and seed/backup
   round-trips.
+
+---
+
+## Added after Phase 8 — OpenPGP public key & Web Key Directory
+
+- Admin **OpenPGP** card (`POST /admin/pgp`), stored under `settings.pgp.publicKey`
+  (no migration) and carried in seed/backup as `pgpKey`.
+- `GET /pgp.asc` serves the ASCII-armored key; `/.well-known/openpgpkey/...`
+  serves direct and advanced WKD lookups plus the policy file (`HEAD` supported;
+  the mail-based update protocol is not implemented).
+- `src/pgp.ts` validates armor/CRC/packets, rejects private keys and keys without
+  an email User ID, and computes `zbase32(SHA-1(ascii-lower(local-part)))` hashes.
+- The key is referenced from `/contact.json`, the vCard `KEY`, `/llms.txt`,
+  WebFinger, and the homepage `<link rel="alternate">` + `Link` header; reserved
+  shortlink `pgp`.
 
 ---
 

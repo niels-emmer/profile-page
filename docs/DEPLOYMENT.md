@@ -61,15 +61,18 @@ All configuration is via environment variables (see `.env.example`).
 | Variable | Default | Description |
 |---|---|---|
 | `PORT` | `3000` | Listen port |
-| `DATA_DIR` | `./data` (`/data` in Docker) | SQLite database + uploads |
+| `DATA_DIR` | `./data` (`/data` in Docker) | SQLite database, uploads, and site-verification files |
+| `ADMIN_PASSWORD` | *(unset)* | Optional: pin the admin password from the environment. When set it wins over a UI change on restart and signs out all sessions. Leave unset to manage the password from the UI. |
+| `PROXY_NETWORK` | `proxy-net` | External Docker network shared with your reverse proxy (compose only) |
 | `SESSION_SECRET` | *(generated)* | Cookie signing secret. Generated and persisted if unset. |
 | `SECURE_COOKIES` | `true` in production | Adds the `Secure` flag to session cookies. Set `false` only for plain-HTTP local development. |
-| `BASE_URL` | *(request host)* | Public base URL for meta tags. |
+| `BASE_URL` | *(request host)* | Public base URL for absolute URLs in meta tags and discovery files. |
 
-The admin password is **not** an environment variable. A fresh install starts
-with the bootstrap password `changeme` and the first visit to `/admin` forces a
-change. Forgot it? Reset from the container, then restart so the app picks it up
-(this also signs out every session):
+By default the admin password is managed from the UI, not the environment: a
+fresh install starts with the bootstrap password `changeme` and the first visit
+to `/admin` forces a change. `ADMIN_PASSWORD` is an optional override (see the
+table above). Forgot it? Reset from the container, then restart so the app picks
+it up (this also signs out every session):
 
 ```bash
 docker exec -it profile-page node src/reset-password.ts
@@ -99,11 +102,12 @@ host and start the container.
 `/admin` has a **Backup & restore** section:
 
 - **Download backup** produces a `.tar.gz` containing `seed.json` (profile,
-  theme, identity, links including active short links) and every file in
-  `uploads/` — including an uploaded favicon and background images.
+  theme, identity, OpenPGP key, links including active short links) and every
+  file in `uploads/` — including an uploaded favicon and background images.
 - **Restore backup** accepts such an archive, validates it fully, then replaces
-  the profile, theme, links, and uploaded images. Backups made before background
-  images existed still restore: missing background fields fall back to defaults.
+  the profile, theme, identity, OpenPGP key, links, and uploaded images. Backups
+  made before background images existed still restore: missing background fields
+  fall back to defaults.
 
 Restore is destructive: it overwrites the current setup. Download a fresh backup
 before restoring an older one. The archive format and validation rules are in
@@ -135,7 +139,7 @@ Seeding is idempotent: once a profile exists, nothing is touched, so your edits
 
 ## Resetting
 
-To start over with an empty default profile:
+To start over with a fresh default profile:
 
 ```bash
 docker compose down
@@ -153,7 +157,7 @@ node src/seed.ts data/personal-seed.json
 
 ```bash
 npm install
-npm run seed      # create the empty profile database
+npm run seed      # create the database + demo profile (if empty)
 npm start         # http://localhost:3000
 npm run dev       # watch mode
 npm test          # node:test suite

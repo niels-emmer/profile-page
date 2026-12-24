@@ -62,8 +62,9 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 - **Small and single-purpose.** A function that needs an "and" in its name is two
   functions.
 - **Early returns** for guard clauses; avoid deep nesting.
-- **Classes only for stateful objects** (`RateLimiter`). Everything else is
-  functions and plain objects.
+- **Classes only for stateful objects** (`RateLimiter`) and typed errors
+  (`UploadError`, `BackupError`, `PgpError`). Everything else is functions and
+  plain objects.
 - **Pure where possible.** `render.ts` and `validate.ts` have no I/O; that is what
   makes them trivially testable.
 
@@ -95,7 +96,8 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 
 ## Error handling
 
-- **Throw typed errors** for expected failures: `UploadError`, `BackupError`.
+- **Throw typed errors** for expected failures: `UploadError`, `BackupError`,
+  `PgpError`.
 - **Catch at the route boundary.** A handler catches, then redirects with
   `?error=<encoded message>`; the admin renders it in a banner. Never let an
   exception become a 500 on a user action.
@@ -124,7 +126,8 @@ All HTML is template literals in `render.ts`:
 
 ## CSS
 
-Two hand-written stylesheets, no framework, no preprocessor.
+Two hand-written stylesheets (plus the bundled Font Awesome stylesheet), no
+framework, no preprocessor.
 
 - **Design tokens** are CSS custom properties at the top of each file; reference
   them (`hsl(var(--border))`) instead of hard-coding colours.

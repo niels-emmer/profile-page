@@ -7,8 +7,9 @@ code. Read this before making a structural change.
 
 `profile-page` is a **server-rendered, single-user** link-in-bio app:
 
-- One small Node process (Hono) serving HTML, one CSS file per surface, and a
-  little progressive-enhancement JS.
+- One small Node process (Hono) serving HTML, one hand-written CSS file per
+  surface (plus the bundled Font Awesome stylesheet), and a little
+  progressive-enhancement JS.
 - One SQLite database (`node:sqlite`) plus an uploads directory.
 - No build step, no frontend framework, two runtime dependencies.
 - Deployed as a hardened container behind a TLS-terminating reverse proxy.
@@ -59,7 +60,7 @@ public/
   css/admin.css      admin UI (shadcn-inspired dark theme, hand-written)
   css/fontawesome.css Font Awesome Free 6.7.1 (full set)
   js/admin.js        progressive enhancement (presets, confirm, avatar preview, sliders, drag reorder,
-                     icon-type toggle, icon upload, OG-card generation)
+                     icon-type toggle, icon upload, short-link check, section nav, OG-card generation)
   js/theme.js        visitor theme switcher (loaded synchronously in <head> when enabled)
   js/qr.js           QR modal enhancement (focus handling and Escape)
   icons/*.svg        bundled Simple Icons (white fill)
@@ -78,11 +79,14 @@ SECURITY.md          threat model and controls (repo root — GitHub only detect
    `Referrer-Policy`, `Permissions-Policy`, and HSTS when secure cookies are on.
 2. **`authGuard`** on `/admin` and `/admin/*` — redirects to `/login` before any
    body is read.
-3. **Route handlers** — public pages, discovery files, auth, admin, backup.
+3. **Route handlers** — public pages, discovery files, OpenPGP/WKD, auth, admin,
+   backup.
 4. **Active short links** — `GET /<slug>` redirects to the owning link's URL
    (`302`, `no-store`); the route sits immediately before the root-file handler
    so real routes always win.
-5. **Static assets** — `/assets/uploads/*` (from `DATA_DIR`) first, then
+5. **Site-verification files** — `GET /:file` serves an allow-listed `.html`,
+   `.htm`, `.xml`, or `.txt` from `DATA_DIR/root/`.
+6. **Static assets** — `/assets/uploads/*` (from `DATA_DIR`) first, then
    `/assets/*` (from `public/`).
 
 `src/server.ts` is a thin bootstrap: it wires the pieces and calls
@@ -131,12 +135,12 @@ passes through `escapeHtml`; every CSS value through `sanitizeCss`.
   hover/focus "more info" card whose `Open:` footer shows the link's short link
   when one is active), discovery meta
   (`canonical`, `theme-color`, schema.org `Person` JSON-LD, `rel="me"`,
-  `rel="alternate"`), a per-request `<style>` block for the theme, the
-  avatar-triggered QR modal (an inline SVG built by `qr.ts`), and the visitor
-  switcher when enabled.
+  `rel="alternate"` including the OpenPGP key when set), a per-request `<style>`
+  block for the theme, the avatar-triggered QR modal (an inline SVG built by
+  `qr.ts`), and the visitor switcher when enabled.
 - **`renderLoginPage`** — the password form (sets the CSRF cookie).
-- **`renderAdminPage`** — the editor: nav, profile, theme, avatar, preview,
-  favicon, background, links, backup/restore, security.
+- **`renderAdminPage`** — the editor: nav, profile, identity, openpgp, theme,
+  avatar, preview, favicon, background, links, backup/restore, security.
 - **Discovery files** — `renderRobotsTxt`, `renderSitemap`, `renderLlmsTxt`, and
   `src/contact.ts` for `contact.vcf` / `contact.json` / WebFinger. When an
   OpenPGP key is set they also point at `/pgp.asc`, and `src/pgp.ts` drives the

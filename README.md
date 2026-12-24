@@ -25,7 +25,7 @@ footprint, and your data stays on your own disk.
 | **Image size** | ~170 MB on disk (~60 MB compressed) |
 | **Runtime deps** | 2 (`hono`, `@hono/node-server`) |
 | **Storage** | SQLite (`node:sqlite`) + local uploads |
-| **Frontend** | Server-rendered HTML + one CSS file. No JS framework. |
+| **Frontend** | Server-rendered HTML + hand-written CSS. No JS framework. |
 
 ## Features
 
@@ -66,7 +66,7 @@ footprint, and your data stays on your own disk.
   **Open:** footer show and open the short link instead of the target.
 - **Drag to reorder** links, with Move up/down buttons for keyboard and no-JS use.
 - **One-click backup & restore** — download the whole profile (content, theme,
-  identity, and images) as a `.tar.gz`, and restore it later.
+  identity, OpenPGP key, and images) as a `.tar.gz`, and restore it later.
 - **Dark and light themes** — set a default of light, dark, or system (follow the
   visitor's OS), and optionally let visitors switch for themselves with a
   bottom-right switcher that remembers their choice.
@@ -81,12 +81,16 @@ footprint, and your data stays on your own disk.
 - **Contact exchange** — a one-click vCard (`/contact.vcf`), a JSON summary
   (`/contact.json`), and a WebFinger probe (`/.well-known/webfinger`).
 - **OpenPGP key & Web Key Directory** — paste your ASCII-armored public key in
-  the admin **OpenPGP** section; it is published at `/pgp.asc` and through Web
-  Key Directory (`/.well-known/openpgpkey`, direct and advanced lookup with the
-  required policy file), and linked from the vCard, JSON, WebFinger, and
-  `llms.txt`. The key must carry a User ID with an email address for WKD
-  lookup. No visible front-page change is required — add your own button or
-  service pointing at `/pgp.asc`.
+  the admin **OpenPGP** section; it is published at `/pgp.asc` and through the
+  [OpenPGP Web Key Directory](https://datatracker.ietf.org/doc/draft-koch-openpgp-webkey-service/)
+  standard (`/.well-known/openpgpkey`, direct and advanced lookup with the
+  required policy file). Mail clients that support Web Key Directory (such as
+  GnuPG and Thunderbird) can then **automatically discover your key from your
+  email address** — provided your profile page is served on the same domain as
+  that address (e.g. `you@example.com` and `https://example.com`). The key is
+  also linked from the vCard, JSON, WebFinger, and `llms.txt`. The key must
+  carry a User ID with an email address; no visible front-page change is
+  required — add your own button or service pointing at `/pgp.asc`.
 - **Tiny and dependency-light** — two runtime dependencies, no build step,
   TypeScript run directly by Node.
 - **Hardened container** — non-root, read-only root filesystem, `cap_drop: ALL`,
@@ -176,12 +180,13 @@ The panel covers:
 | Section | What it does |
 |---|---|
 | **Profile** | Name, tagline, and description |
+| **Identity** | Optional job title, employer, alumni, expertise, and public email/phone, published as structured data and in the contact card |
 | **Theme** | Default light/dark/system, whether visitors can switch, and text/accent colours |
 | **Avatar** | Upload a square image (shown as a circle) |
 | **Preview** | Generate a 1200×630 social preview card (name, tagline, avatar on the accent colour) shown when your page is shared, or upload your own |
 | **Favicon** | Upload a browser-tab icon (centre-cropped to a 512×512 PNG in your browser) |
 | **Background** | Per-theme background image with opacity, a solid colour behind it, and size/position/tiling/scroll options |
-| **OpenPGP** | Paste an ASCII-armored public key to publish it at `/pgp.asc` and via Web Key Directory (private keys are rejected) |
+| **OpenPGP** | Paste an ASCII-armored public key to publish it at `/pgp.asc` and make it auto-discoverable via Web Key Directory (private keys are rejected) |
 | **Links** | Add, edit, delete, and drag-to-reorder your link buttons, with an optional "more info" description shown in a hover card and an optional short-link slug |
 | **Backup & restore** | Download or restore the whole profile as a `.tar.gz` |
 | **Security** | Change your admin password (signs out other sessions) |
@@ -221,6 +226,32 @@ URL.
   card's `Open:` footer shows it instead of the raw target. The short URL
   302-redirects, so the target can change without breaking a shared link.
 
+### OpenPGP key and Web Key Directory
+
+In the admin **OpenPGP** section, paste an ASCII-armored **public** key (private
+keys are rejected). It is published at `https://<your-domain>/pgp.asc` and reused
+by the discovery endpoints.
+
+**Web Key Directory (WKD)** lets mail clients look the key up by email address:
+
+- **Direct method:** `https://<your-domain>/.well-known/openpgpkey/hu/<hash>` —
+  no DNS changes needed.
+- **Advanced method:**
+  `https://openpgpkey.<your-domain>/.well-known/openpgpkey/<your-domain>/hu/<hash>`
+  — point the `openpgpkey` subdomain at this app if you want clients to try it
+  first (clients fall back to the direct method).
+- **Policy files:** `/.well-known/openpgpkey/policy` and
+  `/.well-known/openpgpkey/<domain>/policy`.
+- `<hash>` is `zbase32(SHA-1(ASCII-lower-cased local part))`; lookups work for
+  the email addresses in the key's User IDs.
+
+If your profile page is on the same domain as your email address (for example
+`you@example.com` and `https://example.com`), WKD-capable mail clients such as
+GnuPG and Thunderbird automatically discover and use your key for that address.
+Keys are managed here; the mail-based update protocol is not implemented. See
+the [OpenPGP Web Key Directory specification](https://datatracker.ietf.org/doc/draft-koch-openpgp-webkey-service/)
+for details.
+
 ## Build, debug, develop
 
 ```bash
@@ -238,8 +269,9 @@ npm run seed       # create the database + demo profile
   `GET /health` returns `200 ok` and backs the container healthcheck. If port 3000
   is taken locally, set `PORT` (e.g. `PORT=3999 npm start`).
 - **Data:** everything stateful lives in `DATA_DIR` (`./data` locally, `/data` in
-  the container) — `profile.db` plus `uploads/`. It is gitignored; never commit it.
-- **Layout:** `src/` (server, routes, render, db, auth, upload, backup),
+  the container) — `profile.db`, `uploads/`, and `root/` (site-verification
+  files). It is gitignored; never commit it.
+- **Layout:** `src/` (server, routes, render, db, auth, upload, backup, pgp),
   `public/` (CSS, fonts, icons), `tests/` (`node:test`), `docs/`.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines. The project deliberately
@@ -271,16 +303,16 @@ cp personal-seed.example.json data/personal-seed.json
 node src/seed.ts data/personal-seed.json
 ```
 
-A seed replaces the profile, theme, and all links. Image paths refer to files
-under `data/uploads/`, so the JSON and its uploads travel together. Both live in
-the gitignored `data/` directory and are never committed.
+A seed replaces the profile, theme, identity, OpenPGP key, and all links. Image
+paths refer to files under `data/uploads/`, so the JSON and its uploads travel
+together. Both live in the gitignored `data/` directory and are never committed.
 
 ## Security
 
 See [SECURITY.md](SECURITY.md). Highlights: scrypt password hashing, signed
 HttpOnly `SameSite=Lax` cookies, CSRF protection, login rate limiting, upload
-validation, strict security headers, parameterised SQL, and a non-root, read-only
-container.
+validation, OpenPGP key validation, strict security headers, parameterised SQL,
+and a non-root, read-only container.
 
 ## Documentation
 

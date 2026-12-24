@@ -8,7 +8,7 @@ threat model, the controls in place, and the risks that are knowingly accepted.
 
 | Asset | Exposure | Protection |
 |---|---|---|
-| Public profile content | Internet | None needed — it is public by design |
+| Public profile content, discovery files, OpenPGP key | Internet | None needed — public by design |
 | Admin editor (`/admin`) | Internet | Password login + signed session cookie |
 | SQLite database + uploads | Local disk only | Gitignored, never served except `/assets/uploads/*` |
 | Admin password / session secret | Environment / database | Never committed; `.env` gitignored |
@@ -19,7 +19,8 @@ network, with no published ports. It does not implement TLS itself.
 ## Authentication
 
 - **Password hashing** — `scrypt` via `node:crypto`, 64-byte derived key, a fresh
-  16-byte random salt per install. Verification uses `timingSafeEqual`.
+  16-byte random salt whenever the password is set. Verification uses
+  `timingSafeEqual`.
 - **Sessions** — stateless HMAC-SHA256 tokens (`<expiry-ms>.<hmac>`), 7-day TTL.
   The cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` when `SECURE_COOKIES` is
   on (default in production). Changing the password rotates the session secret,
@@ -53,8 +54,8 @@ network, with no published ports. It does not implement TLS itself.
   `X-Forwarded-Proto` are used, but only when the host matches a hostname
   pattern; malformed or empty values fall back to the request host. **Set
   `BASE_URL` in production** so forwarded headers are not trusted at all.
-- **Seeds** — `src/seed.ts` applies the same URL and asset-path validation as the
-  admin routes before writing anything.
+- **Seeds** — `src/seed.ts` applies the same URL, asset-path, and OpenPGP-key
+  validation as the admin routes before writing anything.
 - **Backup restore** — an uploaded archive is size-capped (50 MB compressed,
   100 MB decompressed), parsed with a dependency-free tar reader that rejects
   absolute paths, traversal, symlinks, and device nodes, and validated in full
@@ -77,6 +78,15 @@ network, with no published ports. It does not implement TLS itself.
 - **Path traversal** — `/assets/uploads/*` is guarded by an explicit check that
   decodes the path and rejects `..`, NUL, and backslashes, on top of the static
   handler's own guard.
+- **OpenPGP key** — the pasted value must be a single ASCII-armored
+  `PGP PUBLIC KEY BLOCK` with a valid CRC24 checksum and OpenPGP packet stream.
+  Private-key armor and secret-key packets are rejected, packet and partial-chunk
+  counts are capped, and the key must contain a User ID with an email address.
+  Only then is it stored (normalised) and served at `/pgp.asc`
+  (`application/pgp-keys`, with `nosniff`). Web Key Directory lookups return the
+  binary key only when the hash (and, for the advanced path, the email domain)
+  matches a User ID email; everything else is a 404. The mail-based update
+  protocol is not implemented.
 
 ## Response headers
 
@@ -116,17 +126,21 @@ These are known and deliberate for a single-user personal page:
 - **Bootstrap-password takeover window.** A fresh install starts with the
   well-known password `changeme` and the first `/admin` visit forces a change.
   Anyone who can reach `/login` before the owner changes it can log in with
-  `changeme` and take over the admin. This is mitigated by the deployment model
-  (no published ports; reachable only on the private `PROXY_NETWORK`), so a
-  fresh install should not be exposed to the internet before the first login.
-  Forgot the password later? `docker exec -it profile-page node
-  src/reset-password.ts` then restart.
+  `changeme` and take over the admin. The container publishes no ports, but the
+  reverse proxy makes `/login` internet-reachable; mitigation is to complete the
+  first login (and change the password) immediately on a fresh install before
+  exposing the site. Forgot the password later? `docker exec -it profile-page
+  node src/reset-password.ts` then restart.
 - **Request bodies are buffered before validation.** Every state-changing POST is
   size-capped before its body is read: text forms (`/admin/profile`,
   `/admin/theme`, `/admin/identity`, `/admin/links`, reorder/delete/remove
-  routes, and the password routes) at 64 KB, `/login` at 16 KB (and rate-limited),
-  image uploads at 6 MB, backgrounds at 9 MB, and backup restore at 51 MB. The
-  large caps apply only to authenticated routes.
+  routes, and the password routes) at 64 KB, `/admin/pgp` at 512 KB, `/login` at
+  16 KB (and rate-limited), image uploads at 6 MB, backgrounds at 9 MB, and backup
+  restore at 51 MB. The large caps apply only to authenticated routes.
+- **WKD publishes the key as stored.** The key is served unmodified, so every
+  User ID (and its email address) in it is public and becomes a WKD lookup hash.
+  The mail-based key update and confirmation protocol is not implemented; key
+  changes are made in the admin panel.
 - **No account lockout beyond the IP rate limit.** A distributed attacker with
   many source IPs is not throttled.
 - **No audit log.** Single-user app; changes are not recorded.

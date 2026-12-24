@@ -25,7 +25,7 @@ Related, outside this folder:
 - [../DEPLOYMENT.md](../DEPLOYMENT.md) — reverse proxy, backups, upgrades.
 - [../../SECURITY.md](../../SECURITY.md) — threat model and controls.
 - [../THIRD-PARTY.md](../THIRD-PARTY.md) — bundled assets, fonts, licences.
-- [../PLAN.md](../PLAN.md) — build plan and exact-copy verification record.
+- [../PLAN.md](../PLAN.md) — historical build log and exact-copy verification record.
 - [../../CONTRIBUTING.md](../../CONTRIBUTING.md) — the human-facing short version.
 
 ## Quick reference
