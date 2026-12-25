@@ -21,6 +21,7 @@ actual code, commits, and design decisions of this repository.
 
 Related, outside this folder:
 
+- [../USAGE.md](../USAGE.md) — admin panel and feature guides.
 - [../API.md](../API.md) — routes, data model, seed format, discovery endpoints.
 - [../diagrams/README.md](../diagrams/README.md) — generated Excalidraw diagrams, their design options and regeneration commands.
 - [../DEPLOYMENT.md](../DEPLOYMENT.md) — reverse proxy, backups, upgrades.

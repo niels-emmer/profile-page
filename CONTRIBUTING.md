@@ -22,6 +22,21 @@ npm run dev       # watch mode
 
 If port 3000 is taken, set `PORT` (e.g. `PORT=3999 npm start`).
 
+### Development details
+
+- **No build step.** `src/*.ts` is executed directly by Node's type stripping;
+  `npm start` runs `node src/server.ts`.
+- **Docker build:** `docker build -t profile-page .` — multi-stage, production
+  dependencies only.
+- **Debugging:** the app logs to stdout (`docker compose logs -f profile-page`).
+  `GET /health` returns `200 ok` and backs the container healthcheck.
+- **Data:** everything stateful lives in `DATA_DIR` (`./data` locally, `/data` in
+  the container) — `profile.db`, `uploads/`, and `root/` (site-verification
+  files). It is gitignored; never commit it.
+- **Layout:** `src/` (server, routes, render, db, auth, upload, backup, pgp),
+  `public/` (CSS, fonts, icons), `tests/` (`node:test`), `docs/` — full source
+  map in [governance/architecture.md](docs/governance/architecture.md#source-map).
+
 ## Checks
 
 Run both before opening a pull request:

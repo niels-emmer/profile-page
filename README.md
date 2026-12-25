@@ -29,78 +29,48 @@ footprint, and your data stays on your own disk.
 
 ## Features
 
-- **Public profile page** at `/` — name, tagline, description, avatar, and a list
-  of link buttons.
+- **Public profile page** at `/` — name, tagline, description, avatar, and link
+  buttons.
 - **Built-in admin editor** at `/admin` — edit everything from the browser; no
   config files, no redeploys.
-- **Custom favicon and per-theme backgrounds** — upload an image and it's resized
-  and converted in your browser (512×512 PNG favicon, WebP backgrounds), with
-  fill/fit/stretch, nine anchor points, tiling, scroll/fixed, and an image
-  opacity over a solid background colour.
-- **Social preview image** — generate a 1200×630 card (avatar, name, tagline on
-  the accent colour) in the browser; it's served as `og:image`/`twitter:image`
-  so your page looks right when shared on Discord, Slack, or Twitter.
-- **QR code share** — click your avatar to open a modal with a QR code for your
-  page URL, the URL as text, and a link to make your own page. Works without
-  JavaScript.
-- **Discoverable identity** — optional job title, employer, alumni, expertise, and
-  public contact details are published as schema.org structured data, microformats,
-  Open Graph profile meta, the contact card (vCard `ROLE`/`ORG`/`EMAIL`/`TEL`), and
-  `llms.txt`, so search engines and AI assistants describe you accurately.
-  Everything is editable from the admin **Identity** section.
-- **Link icons** — Font Awesome classes (with a lookup link) or uploaded images;
-  the editor shows only the fields for the chosen icon type, and an **Upload
-  icon** button resizes and converts your graphic in the browser.
-- **Link "more info" cards** — give any link an optional description written in a
-  small, safe Markdown subset (bold, italic, lists, rules, inline code). On a
-  hover-capable device the button reveals a card with the icon at double size,
-  the title, the description, and a footer with plain **Open:** text followed by
-  the URL as a link (without the scheme, dashed underline turning solid on
-  hover); touch devices keep plain tap-to-open.
-- **Short links** — give any link a short slug (for example
-  `your-domain.com/matrix`) right in its editor. The slug redirects to the real
-  target, is checked for availability as you leave the field (and again on
-  save), and cannot duplicate another link or shadow an app route such as
-  `/admin` or `/login`. It lives on the link, so editing or clearing it frees
-  the old slug immediately; while active, the button and the hover card's
-  **Open:** footer show and open the short link instead of the target.
-- **Drag to reorder** links, with Move up/down buttons for keyboard and no-JS use.
-- **One-click backup & restore** — download the whole profile (content, theme,
-  identity, OpenPGP key, and images) as a `.tar.gz`, and restore it later.
-- **Dark and light themes** — set a default of light, dark, or system (follow the
-  visitor's OS), and optionally let visitors switch for themselves with a
-  bottom-right switcher that remembers their choice.
-- **Password managed from the UI** — a fresh install starts with a bootstrap
-  password and forces you to pick your own on first login; change it any time
-  from the Security section (signs out other sessions), or reset a forgotten one
-  with a single `docker exec` command.
-- **Two-factor authentication & passkeys** — from the Security section, add a
-  TOTP authenticator app (QR code or manual key, confirmed with a code) and/or
-  multiple named passkeys (Touch ID, Windows Hello, security keys). Once a
-  factor is enrolled, the password alone cannot sign in: password sign-in needs
-  the TOTP code, and a passkey signs in without a password. Adding or removing a
-  factor signs out other sessions; locked out? Reset from the container shell.
-- **Crawler- and agent-friendly** — `robots.txt`, `sitemap.xml` (with `lastmod`),
-  `llms.txt` (with an identity `Facts` block), a canonical link, `theme-color`,
-  schema.org `ProfilePage`/`Person` JSON-LD, and site-verification files served
-  from `data/root/`.
-- **Contact exchange** — a one-click vCard (`/contact.vcf`), a JSON summary
-  (`/contact.json`), and a WebFinger probe (`/.well-known/webfinger`).
-- **OpenPGP key & Web Key Directory** — paste your ASCII-armored public key in
-  the admin **OpenPGP** section; it is published at `/pgp.asc` and through the
-  [OpenPGP Web Key Directory](https://datatracker.ietf.org/doc/draft-koch-openpgp-webkey-service/)
-  standard (`/.well-known/openpgpkey`, direct and advanced lookup with the
-  required policy file). Mail clients that support Web Key Directory (such as
-  GnuPG and Thunderbird) can then **automatically discover your key from your
-  email address** — provided your profile page is served on the same domain as
-  that address (e.g. `you@example.com` and `https://example.com`). The key is
-  also linked from the vCard, JSON, WebFinger, and `llms.txt`. The key must
-  carry a User ID with an email address; no visible front-page change is
-  required — add your own button or service pointing at `/pgp.asc`.
-- **Tiny and dependency-light** — two runtime dependencies, no build step,
-  TypeScript run directly by Node.
+- **Custom favicon and per-theme backgrounds** — browser-side resize/convert,
+  with fit, position, tiling, scroll, and opacity controls.
+  [Details](docs/USAGE.md#favicon-and-backgrounds)
+- **Social preview image** — a generated 1200×630 `og:image` card, or upload
+  your own. [Details](docs/USAGE.md#preview-image)
+- **QR code share** — click your avatar for a scannable QR modal; works without
+  JavaScript. [Details](docs/USAGE.md#qr-code-share)
+- **Discoverable identity** — optional job title, employer, alumni, expertise,
+  and public contact details, published as structured data for search engines
+  and AI assistants. [Details](docs/USAGE.md#identity-and-discoverability)
+- **Link icons** — Font Awesome classes or uploaded images.
+  [Details](docs/USAGE.md#link-icons)
+- **Link "more info" cards** — optional safe-Markdown description in a hover
+  card. [Details](docs/USAGE.md#link-descriptions)
+- **Short links** — a per-link slug such as `your-domain.com/matrix`.
+  [Details](docs/USAGE.md#short-links)
+- **Drag to reorder** links, with Move up/down buttons for no-JS use.
+- **One-click backup & restore** — the whole profile as a `.tar.gz`.
+  [Details](docs/DEPLOYMENT.md#backup-and-restore-from-the-admin-panel)
+- **Dark and light themes** — default light, dark, or system, plus an optional
+  visitor switcher. [Details](docs/USAGE.md#themes)
+- **Password managed from the UI** — bootstrap password, change in Security, or
+  CLI reset. [Details](docs/DEPLOYMENT.md#configuration)
+- **Two-factor authentication and passkeys** — TOTP and WebAuthn sign-in.
+  [Details](docs/USAGE.md#two-factor-authentication-and-passkeys)
+- **Crawler- and agent-friendly** — `robots.txt`, `sitemap.xml`, `llms.txt`,
+  JSON-LD, and site-verification files.
+  [Details](docs/USAGE.md#crawler-and-agent-files)
+- **Contact exchange** — vCard (`/contact.vcf`), JSON summary
+  (`/contact.json`), and a WebFinger probe.
+  [Details](docs/API.md#contact-and-discovery-endpoints)
+- **OpenPGP key and Web Key Directory** — `/pgp.asc` plus WKD auto-discovery
+  for mail clients. [Details](docs/USAGE.md#openpgp-key-and-web-key-directory)
+- **Tiny and dependency-light** — two runtime dependencies, no build step.
 - **Hardened container** — non-root, read-only root filesystem, `cap_drop: ALL`,
-  and no published ports.
+  no published ports. [Details](SECURITY.md)
+
+Feature-by-feature guides live in the [user guide](docs/USAGE.md).
 
 <p align="center">
   <img src="docs/diagrams/signals.svg" alt="Signal map: the profile page emits to human visitors, link unfurlers, search crawlers, LLMs and AI agents, contact apps, and mail and PGP clients." width="100%">
@@ -130,28 +100,11 @@ Once it is running, open `/admin` on your domain to edit your profile — see
 
 ### Behind a reverse proxy
 
-Any TLS-terminating proxy works (Nginx Proxy Manager, Caddy, Traefik). The proxy
-and the container must share the Docker network named in `PROXY_NETWORK` in your
-`.env`. For Nginx:
-
-```nginx
-server {
-    listen 443 ssl;
-    server_name example.com;
-
-    location / {
-        proxy_pass http://profile-page:3000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        # Overwrite, do not append, so the app sees a trustworthy client IP.
-        proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-}
-```
-
-Set `BASE_URL=https://example.com` in `.env` so absolute URLs (canonical,
-`og:url`, sitemap, vCard) are correct.
+Any TLS-terminating proxy works (Nginx Proxy Manager, Caddy, Traefik). It must
+share the Docker network named in `PROXY_NETWORK`, and `BASE_URL` should be set
+to your public HTTPS URL so absolute URLs (canonical, `og:url`, sitemap, vCard)
+are correct. Nginx config and forwarding notes:
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#reverse-proxy-nginx).
 
 ### Local (no Docker)
 
@@ -174,135 +127,20 @@ Everything is edited from the built-in admin panel — no config files, no redep
    You can then add two-factor authentication or a passkey in **Security**.
 3. Edit and save — changes appear on the public page immediately.
 
-### Two-factor authentication and passkeys
+The panel covers **Profile, Identity, Theme, Avatar, Preview, Favicon,
+Background, OpenPGP, Links, Backup & restore, and Security** — the
+[admin sections table](docs/USAGE.md#admin-sections) lists each one.
 
-Everything is managed in the admin **Security** section:
-
-- **Authenticator app (TOTP)** — enter your current password and click **Set up
-  authenticator app**, scan the QR code (or enter the manual key) with any
-  standard authenticator app (Google Authenticator, Aegis, 1Password, …), and
-  confirm with a generated 6-digit code. Codes are standard RFC 6238: SHA-1, 6
-  digits, 30-second step with ±1 step drift; a code cannot be replayed.
-  Disabling requires your current password.
-- **Passkeys** — give the passkey a name, enter your current password, and
-  click **Add passkey**. Your browser prompts for Touch ID, Windows Hello, a
-  security key, or a synced passkey (iCloud/Google). Passkeys are discoverable
-  and require user verification, so **Sign in with passkey** on `/login` needs
-  no password and no code. You can enrol multiple devices; removing one requires
-  your current password.
-
-How login behaves once a factor exists:
-
-- With TOTP enabled, the password leads to a second step asking for the code.
-- With a passkey enrolled, `/login` offers **Sign in with passkey**; the password
-  alone is refused. A passkey is a complete factor — when both are enabled,
-  passkey sign-in does not also ask for a TOTP code, while password + code still
-  works.
-- Adding, removing, or disabling a factor rotates the session secret, signing
-  out every other session and keeping the current one. Enrolling or removing a
-  factor requires your current password.
-
-Passkeys need HTTPS (or `localhost`) and a browser/device with WebAuthn support;
-they are bound to the site's domain, so set `BASE_URL` and keep the domain
-stable — changing it invalidates enrolled passkeys. Second-factor state lives in
-the database (`data/profile.db`) and is **not** part of the content backup or
-seed files.
-
-### Forgot your password or second factor?
-
-Reset from the container, then restart so the app picks it up (these also sign
-out every session):
-
-```bash
-# Forgot your password? Resets it and clears TOTP + passkeys.
-docker exec -it profile-page node src/reset-password.ts
-docker compose restart profile-page
-# resets to "changeme" — log in and you will be asked to set a new one
-# or pick the new password directly:
-docker exec -it profile-page node src/reset-password.ts 'my-new-password'
-docker compose restart profile-page
-
-# Forgot your second factor? Clears TOTP + passkeys, keeps the password.
-docker exec -it profile-page node src/reset-mfa.ts
-docker compose restart profile-page
-```
-
-The panel covers:
-
-| Section | What it does |
-|---|---|
-| **Profile** | Name, tagline, and description |
-| **Identity** | Optional job title, employer, alumni, expertise, and public email/phone, published as structured data and in the contact card |
-| **Theme** | Default light/dark/system, whether visitors can switch, and text/accent colours |
-| **Avatar** | Upload a square image (shown as a circle) |
-| **Preview** | Generate a 1200×630 social preview card (name, tagline, avatar on the accent colour) shown when your page is shared, or upload your own |
-| **Favicon** | Upload a browser-tab icon (centre-cropped to a 512×512 PNG in your browser) |
-| **Background** | Per-theme background image with opacity, a solid colour behind it, and size/position/tiling/scroll options |
-| **OpenPGP** | Paste an ASCII-armored public key to publish it at `/pgp.asc` and make it auto-discoverable via Web Key Directory (private keys are rejected) |
-| **Links** | Add, edit, delete, and drag-to-reorder your link buttons, with an optional "more info" description shown in a hover card and an optional short-link slug |
-| **Backup & restore** | Download or restore the whole profile as a `.tar.gz` |
-| **Security** | Change your admin password, enrol an authenticator app (TOTP), and add or remove passkeys |
-
-### Link icons
-
-Each link has an **Icon type** selector that shows only the relevant fields:
-
-- **Font Awesome** — an *Icon font-awesome code* field (with a link to the
-  [Font Awesome search](https://fontawesome.com/search) in a new tab) and an
-  *Icon colour* field. The bundled set is
-  [Font Awesome Free 6.7.1](https://fontawesome.com/) — solid, regular, and
-  brand icons. Copy a class and paste it in, e.g. `fa-solid fa-globe`,
-  `fa-brands fa-github`, or `fa-regular fa-envelope`. Include the family prefix
-  (`fa-solid`, `fa-regular`, or `fa-brands`) or the icon will not render.
-- **Image path** — an *Icon path* field plus an **Upload icon** button that
-  resizes and converts your graphic in the browser and fills the path for you.
-  You can also use a bundled asset such as `/assets/icons/github.svg` (the
-  [Simple Icons](https://simpleicons.org/) brand icons) or any file under
-  `/assets/uploads/`.
-
-### Short links
-
-Each link can publish a short address too. Enter a slug such as `matrix` in the
-**Short link** field to make `<your-domain>/matrix` redirect to the link's real
-URL.
-
-- Slugs are 1–32 characters: lowercase letters, numbers, and inner hyphens.
-  Input is trimmed and lowercased.
-- A slug must be unique across links. `admin`, `login`, `logout`, `health`,
-  `assets`, and `pgp` are reserved so a short link can never shadow an app route.
-- The editor checks availability when you leave the field and again on **Save
-  link**; a duplicate is not saved.
-- There is no separate short-link screen. The slug belongs to its link, so
-  changing or clearing it — or deleting the link — frees the old slug.
-- While a slug is active, the button itself opens the short URL and the hover
-  card's `Open:` footer shows it instead of the raw target. The short URL
-  302-redirects, so the target can change without breaking a shared link.
-
-### OpenPGP key and Web Key Directory
-
-In the admin **OpenPGP** section, paste an ASCII-armored **public** key (private
-keys are rejected). It is published at `https://<your-domain>/pgp.asc` and reused
-by the discovery endpoints.
-
-**Web Key Directory (WKD)** lets mail clients look the key up by email address:
-
-- **Direct method:** `https://<your-domain>/.well-known/openpgpkey/hu/<hash>` —
-  no DNS changes needed.
-- **Advanced method:**
-  `https://openpgpkey.<your-domain>/.well-known/openpgpkey/<your-domain>/hu/<hash>`
-  — point the `openpgpkey` subdomain at this app if you want clients to try it
-  first (clients fall back to the direct method).
-- **Policy files:** `/.well-known/openpgpkey/policy` and
-  `/.well-known/openpgpkey/<domain>/policy`.
-- `<hash>` is `zbase32(SHA-1(ASCII-lower-cased local part))`; lookups work for
-  the email addresses in the key's User IDs.
-
-If your profile page is on the same domain as your email address (for example
-`you@example.com` and `https://example.com`), WKD-capable mail clients such as
-GnuPG and Thunderbird automatically discover and use your key for that address.
-Keys are managed here; the mail-based update protocol is not implemented. See
-the [OpenPGP Web Key Directory specification](https://datatracker.ietf.org/doc/draft-koch-openpgp-webkey-service/)
-for details.
+Feature guides in [docs/USAGE.md](docs/USAGE.md):
+[identity and discoverability](docs/USAGE.md#identity-and-discoverability) ·
+[link icons](docs/USAGE.md#link-icons) ·
+[link descriptions](docs/USAGE.md#link-descriptions) ·
+[short links](docs/USAGE.md#short-links) ·
+[favicon and backgrounds](docs/USAGE.md#favicon-and-backgrounds) ·
+[two-factor authentication and passkeys](docs/USAGE.md#two-factor-authentication-and-passkeys) ·
+[forgot your password or second factor](docs/USAGE.md#forgot-your-password-or-second-factor) ·
+[OpenPGP key and Web Key Directory](docs/USAGE.md#openpgp-key-and-web-key-directory) ·
+[backup and restore](docs/USAGE.md#backup-and-restore)
 
 ## Build, debug, develop
 
@@ -313,35 +151,20 @@ npm run typecheck  # tsc --noEmit
 npm run seed       # create the database + demo profile
 ```
 
-- **No build step.** `src/*.ts` is executed directly by Node's type stripping;
-  `npm start` runs `node src/server.ts`.
-- **Docker build:** `docker build -t profile-page .` — multi-stage, production
-  dependencies only.
-- **Debugging:** the app logs to stdout (`docker compose logs -f profile-page`).
-  `GET /health` returns `200 ok` and backs the container healthcheck. If port 3000
-  is taken locally, set `PORT` (e.g. `PORT=3999 npm start`).
-- **Data:** everything stateful lives in `DATA_DIR` (`./data` locally, `/data` in
-  the container) — `profile.db`, `uploads/`, and `root/` (site-verification
-  files). It is gitignored; never commit it.
-- **Layout:** `src/` (server, routes, render, db, auth, upload, backup, pgp),
-  `public/` (CSS, fonts, icons), `tests/` (`node:test`), `docs/`.
+No build step: `src/*.ts` runs directly on Node ≥ 24. Docker build, logs,
+`/health`, the `PORT` override, the data directory, and the repo layout are in
+[CONTRIBUTING.md](CONTRIBUTING.md#development-details); the source map is in
+[docs/governance/architecture.md](docs/governance/architecture.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines. The project deliberately
 keeps **exactly two runtime dependencies** — prefer the Node standard library.
 
 ## Configuration
 
-All configuration is via environment variables (see `.env.example`).
-
-| Variable | Default | Description |
-|---|---|---|
-| `PORT` | `3000` | Listen port |
-| `DATA_DIR` | `./data` (`/data` in Docker) | SQLite database + uploads |
-| `ADMIN_PASSWORD` | *(unset)* | Optional: pin the admin password from the environment. When set it wins over a UI change on restart, which also signs out every session. Leave unset to manage the password from the UI. |
-| `PROXY_NETWORK` | `proxy-net` | External Docker network shared with your reverse proxy |
-| `SESSION_SECRET` | *(generated)* | Cookie signing secret. Generated and persisted if unset. |
-| `SECURE_COOKIES` | `true` in production | Adds the `Secure` flag to session cookies. Set `false` only for plain-HTTP local development. |
-| `BASE_URL` | *(request host)* | Public base URL for absolute URLs in meta tags and discovery files. Also determines the WebAuthn RP ID/origin for passkeys — set it to your public HTTPS origin and keep the domain stable (passkeys are bound to it). |
+All configuration is via environment variables — see `.env.example` and the
+[configuration reference](docs/DEPLOYMENT.md#configuration): `PORT`, `DATA_DIR`,
+`ADMIN_PASSWORD`, `PROXY_NETWORK`, `SESSION_SECRET`, `SECURE_COOKIES`, and
+`BASE_URL`.
 
 ## Seeding personal content
 
@@ -355,9 +178,9 @@ cp personal-seed.example.json data/personal-seed.json
 node src/seed.ts data/personal-seed.json
 ```
 
-A seed replaces the profile, theme, identity, OpenPGP key, and all links. Image
-paths refer to files under `data/uploads/`, so the JSON and its uploads travel
-together. Both live in the gitignored `data/` directory and are never committed.
+Both live in the gitignored `data/` directory and are never committed. The seed
+format and validation rules are in
+[docs/API.md#seed-file](docs/API.md#seed-file).
 
 ## Security
 
@@ -371,13 +194,15 @@ read-only container.
 ## Documentation
 
 - [AGENTS.md](AGENTS.md) — entry point for contributors and AI agents
+- [docs/USAGE.md](docs/USAGE.md) — admin panel and feature guides
 - [docs/governance/](docs/governance/) — invariants, architecture, style guide, UI
   guidelines, testing, workflow, and locked decisions
-- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — reverse proxy, backups, upgrades
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — reverse proxy, configuration, backups, upgrades
 - [docs/API.md](docs/API.md) — routes, data model, seed format, discovery endpoints
 - [docs/diagrams/](docs/diagrams/) — generated Excalidraw diagrams and their sources
 - [SECURITY.md](SECURITY.md) — threat model and hardening
 - [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) — bundled assets and licenses
+- [CONTRIBUTING.md](CONTRIBUTING.md) — development setup, checks, guidelines
 
 ## Credits
 
