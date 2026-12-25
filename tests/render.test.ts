@@ -513,6 +513,31 @@ test('renderAdminPage includes every form and the saved banner', () => {
   assert.match(html, /GitHub/);
 });
 
+test('renderAdminPage groups security factor controls for consistent spacing', () => {
+  const html = renderAdminPage({
+    profile,
+    links: [link],
+    theme,
+    csrfToken: 'token-123',
+    saved: false,
+    passwordManagedByEnv: false,
+    totpEnabled: false,
+    totpSecret: '',
+    passkeys: [
+      { id: 1, label: 'Laptop', createdAt: '2026-12-25 00:00:00', lastUsedAt: null },
+    ],
+  });
+  // The add-passkey controls sit in an admin-form stack so each field and the
+  // action row get the standard 1rem gap.
+  assert.match(
+    html,
+    /<div class="admin-form">\s*<label class="admin-field">Passkey name[\s\S]*?name="passkeyCurrentPassword"[\s\S]*?data-passkey-register[\s\S]*?<\/div>/,
+  );
+  // The Security card orders password form → TOTP → passkeys as spaced blocks.
+  assert.match(html, /action="\/admin\/password"[\s\S]*?Two-factor authentication[\s\S]*?Passkeys/);
+  assert.match(html, /data-confirm="Remove this passkey\?"/);
+});
+
 test('renderAdminPage renders the short-link field with the site prefix', () => {
   const html = renderAdminPage({
     profile,

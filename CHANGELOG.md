@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Admin Security section spacing**: the TOTP and Passkeys subsections and the
+  add-passkey fields now use the standard 1rem vertical rhythm (previously the
+  TOTP box, passkey fields, and **Add passkey** button touched the elements
+  above them).
+
 ## [1.2.0] — 2026-12-25
 
 ### Added
