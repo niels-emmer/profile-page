@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-25
+
 ### Added
 
 - **Two-factor authentication (TOTP)**: from the admin **Security** section,
@@ -233,6 +235,7 @@ First stable release: a minimal, self-hosted, single-user link-in-bio page.
 - README, `docs/API.md`, `docs/DEPLOYMENT.md`, `SECURITY.md`,
   `docs/THIRD-PARTY.md`, `CONTRIBUTING.md`, and `CODE_OF_CONDUCT.md`.
 
-[Unreleased]: https://github.com/niels-emmer/profile-page/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/niels-emmer/profile-page/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/niels-emmer/profile-page/releases/tag/v1.2.0
 [1.1.0]: https://github.com/niels-emmer/profile-page/releases/tag/v1.1.0
 [1.0.0]: https://github.com/niels-emmer/profile-page/releases/tag/v1.0.0
