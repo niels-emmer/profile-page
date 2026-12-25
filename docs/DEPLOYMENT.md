@@ -1,5 +1,7 @@
 # Deployment
 
+Hardening, threat model and CI controls: [SECURITY.md](../SECURITY.md).
+
 ## Requirements
 
 - Docker with Compose, or Node.js >= 24 for a local run.

@@ -152,8 +152,8 @@ document it, bump the major/minor version, and provide a reset path (see
 ## 10. The container stays hardened
 
 Non-root `node` user, `read_only: true` root filesystem, writable `/data` volume,
-tmpfs `/tmp`, `cap_drop: ALL`, `no-new-privileges`, **no published ports**, and a
-`/health` healthcheck.
+tmpfs `/tmp`, `cap_drop: ALL`, `no-new-privileges`, a 256 MB memory limit, a
+digest-pinned base image, **no published ports**, and a `/health` healthcheck.
 
 **Why.** The app assumes it runs behind a TLS-terminating proxy on a private
 network. The hardening limits blast radius if the app is ever compromised.

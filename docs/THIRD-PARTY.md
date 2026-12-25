@@ -10,6 +10,15 @@ following third-party components.
 | [hono](https://github.com/honojs/hono) | 5.0.4 | MIT |
 | [@hono/node-server](https://github.com/honojs/node-server) | 2.1.13 | MIT |
 
+## Development dependencies
+
+| Package | Version | License |
+|---|---|---|
+| [typescript](https://github.com/microsoft/TypeScript) | 7.1.2 | Apache-2.0 |
+| [@types/node](https://github.com/DefinitelyTyped/DefinitelyTyped) | 26.6.12 | MIT |
+
+Dev-only (type checking); not shipped in the container image (`npm ci --omit=dev`).
+
 ## Bundled assets
 
 | Asset | Location | License |
@@ -34,6 +43,11 @@ from scratch. The verified-badge SVG is a LinkStack asset (MIT).
   (MIT) — used only to generate the QR Code reference vectors and version sweep
   in `tests/qr.test.ts`. No code is vendored; the encoder in `src/qr.ts` is
   written from scratch to ISO/IEC 18004.
+- [@excalidraw/cli](https://www.npmjs.com/package/@excalidraw/cli) 1.4.0 (MIT) —
+  used only to render generated `.excalidraw` diagrams to SVG. The helper
+  scripts in `docs/diagrams/tools/` are vendored from the OpenCode
+  `excalidraw-diagrams` skill (project tooling, not a runtime or build
+  dependency).
 
 ## Attribution notes
 

@@ -39,11 +39,12 @@ If port 3000 is taken, set `PORT` (e.g. `PORT=3999 npm start`).
 
 ## Checks
 
-Run both before opening a pull request:
+Run these before opening a pull request:
 
 ```bash
 npm run typecheck
 npm test
+npm audit --omit=dev --audit-level=high
 ```
 
 ## Guidelines
@@ -66,8 +67,10 @@ The full rulebook is in [docs/governance/](docs/governance/) — start with
 
 ## Pull requests
 
-Fill in the pull request template. CI runs `npm audit --omit=dev --audit-level=high`,
-typecheck, and tests on every PR.
+Fill in the pull request template. `main` is branch-protected (a PR plus the
+required `Typecheck and test` check); CI runs
+`npm audit --omit=dev --audit-level=high`, typecheck, and tests on every PR.
+Incoming and Dependabot pull requests are triaged with Marvin, a Nanoclaw agent.
 
 ## License
 

@@ -83,9 +83,9 @@ network, with no published ports. It does not implement TLS itself.
     per IP) applies across the password and second-factor steps; passkey
     verification failures count against the same limiter, as do forwarded TOTP
     codes. Current-password checks (password change, TOTP setup/disable,
-    passkey add/remove) use a 10 / 15 min limiter, and TOTP enrolment code
-    confirmation uses a 5 / 15 min limiter. Limiters are in-memory and reset on
-    process restart.
+    passkey add/remove) reserve an attempt before verification and use a
+    10 / 15 min limiter, and TOTP enrolment code confirmation uses a 5 / 15 min
+    limiter. Limiters are in-memory and reset on process restart.
 
 ## Input handling
 
@@ -179,6 +179,21 @@ Strict-Transport-Security: max-age=31536000; includeSubDomains   # when secure c
 `style-src 'unsafe-inline'` is required: the public page emits a per-request
 `<style>` block for the theme and inline `style` attributes for link colours.
 There are no inline scripts — `script-src 'self'` is strict.
+
+## CI and supply chain
+
+- **Runtime dependencies** — exactly two (`hono`, `@hono/node-server`), pinned
+  to exact versions; CI runs `npm audit --omit=dev --audit-level=high`.
+- **Branch protection** — `main` requires a pull request and the required
+  `Typecheck and test` check (strict: the branch must be up to date with
+  `main`); force-pushes and deletions are blocked and admins are subject to the
+  rule.
+- **Code scanning and secrets** — CodeQL default code scanning is enabled;
+  GitHub secret scanning includes push protection; Dependabot security updates
+  cover npm, Docker and GitHub Actions.
+- **Pinned inputs** — GitHub Actions are pinned to commit SHAs; the Docker base
+  image is pinned by digest; production dependencies are installed with
+  `npm ci --omit=dev --ignore-scripts`.
 
 ## Container hardening
 

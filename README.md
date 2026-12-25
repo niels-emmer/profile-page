@@ -22,7 +22,7 @@ footprint, and your data stays on your own disk.
 
 | | |
 |---|---|
-| **Image size** | ~170 MB on disk (~60 MB compressed) |
+| **Image size** | ~174 MB on disk (~63 MB compressed, linux/amd64) |
 | **Runtime deps** | 2 (`hono`, `@hono/node-server`) |
 | **Storage** | SQLite (`node:sqlite`) + local uploads |
 | **Frontend** | Server-rendered HTML + hand-written CSS. No JS framework. |
@@ -54,8 +54,9 @@ footprint, and your data stays on your own disk.
   [Details](docs/DEPLOYMENT.md#backup-and-restore-from-the-admin-panel)
 - **Dark and light themes** — default light, dark, or system, plus an optional
   visitor switcher. [Details](docs/USAGE.md#themes)
-- **Password managed from the UI** — bootstrap password, change in Security, or
-  CLI reset. [Details](docs/DEPLOYMENT.md#configuration)
+- **Password managed from the UI** — random one-time bootstrap password
+  (printed once to the logs, forced change on first login), change in Security,
+  or CLI reset. [Details](docs/DEPLOYMENT.md#configuration)
 - **Two-factor authentication and passkeys** — TOTP and WebAuthn sign-in.
   [Details](docs/USAGE.md#two-factor-authentication-and-passkeys)
 - **Crawler- and agent-friendly** — `robots.txt`, `sitemap.xml`, `llms.txt`,
@@ -68,7 +69,8 @@ footprint, and your data stays on your own disk.
   for mail clients. [Details](docs/USAGE.md#openpgp-key-and-web-key-directory)
 - **Tiny and dependency-light** — two runtime dependencies, no build step.
 - **Hardened container** — non-root, read-only root filesystem, `cap_drop: ALL`,
-  no published ports. [Details](SECURITY.md)
+  `no-new-privileges`, 256 MB memory limit, digest-pinned base image, no
+  published ports. [Details](SECURITY.md)
 
 Feature-by-feature guides live in the [user guide](docs/USAGE.md).
 
@@ -167,7 +169,8 @@ keeps **exactly two runtime dependencies** — prefer the Node standard library.
 All configuration is via environment variables — see `.env.example` and the
 [configuration reference](docs/DEPLOYMENT.md#configuration): `PORT`, `DATA_DIR`,
 `ADMIN_PASSWORD`, `PROXY_NETWORK`, `SESSION_SECRET`, `SECURE_COOKIES`, and
-`BASE_URL`.
+`BASE_URL`. `BASE_URL` is required when `NODE_ENV=production` (set it to your
+public origin); the app refuses to start without it.
 
 ## Seeding personal content
 
@@ -187,13 +190,19 @@ format and validation rules are in
 
 ## Security
 
-See [SECURITY.md](SECURITY.md). Highlights: scrypt password hashing (async on
-the request path), random one-time bootstrap password, optional TOTP and
-phishing-resistant passkey sign-in (hand-written, zero dependencies),
-replay-protected codes, signed HttpOnly `SameSite=Lax` cookies, CSRF protection,
-rate limiting across both sign-in steps, upload/backup validation, OpenPGP key
-validation, strict security headers, parameterised SQL, and a non-root,
-read-only container.
+See [SECURITY.md](SECURITY.md). Highlights: scrypt password hashing with async
+verification on the request path, a random one-time bootstrap password with a
+forced first-login change, optional TOTP and phishing-resistant passkey sign-in
+(hand-written, zero dependencies), replay-protected codes, signed HttpOnly
+`SameSite=Lax` cookies, CSRF protection, reserved-attempt rate limiting across
+password, second-factor and current-password checks, `BASE_URL` required in
+production with `X-Forwarded-Host` ignored, hardened backup restore (magic-byte
+and extension checks, SVG rejected, strict size caps), strict `sanitizeCss` /
+`isSafeAssetRef` allow-lists, `Cache-Control: no-store` on auth and admin
+routes, strict security headers, parameterised SQL, and a non-root, read-only
+container. CI runs `npm audit --omit=dev --audit-level=high`, typecheck and
+tests with SHA-pinned actions; `main` is branch-protected with CodeQL and
+secret scanning enabled.
 
 ## Documentation
 
@@ -211,13 +220,21 @@ read-only container.
 ## Credits
 
 - **Design inspiration:** [LinkStack](https://linkstack.org/) (MIT). The public
-  page reimplements its look from scratch — no LinkStack code is copied.
+  page reimplements its look from scratch — no LinkStack code is copied; the
+  verified-badge SVG is the one LinkStack asset (see
+  [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md)).
 - **Fonts & icons:** [Inter](https://rsms.me/inter/) (OFL 1.1),
   [Font Awesome Free 6.7.1](https://fontawesome.com/) (icons CC BY 4.0, fonts
   OFL 1.1, code MIT), and [Simple Icons](https://simpleicons.org/) (CC0 1.0).
 - **Built with:** [Hono](https://hono.dev/) and
-  [@hono/node-server](https://github.com/honojs/node-server) (MIT), plus Node's
-  built-in `node:sqlite`.
+  [@hono/node-server](https://github.com/honojs/node-server) (MIT), plus
+  Node.js and its built-in `node:sqlite`.
+- **Agentic build by:** [OpenCode](https://opencode.ai), DeepSeek V4.1 Flash.
+- **PR triage:** incoming and Dependabot pull requests are handled with
+  **Marvin**, a Nanoclaw agent.
+- **Diagrams:** generated with the `excalidraw-diagrams` tooling in
+  `docs/diagrams/tools/` and rendered with `@excalidraw/cli` (MIT).
+- **Dev tooling:** TypeScript (Apache-2.0) and `@types/node` (MIT).
 - Full third-party details: [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md).
 
 ## License
