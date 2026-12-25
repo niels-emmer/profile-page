@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-// Signals emitted by the profile page — one source (top) to its audiences
-// (horizontal row below). Custom geometry: the spec builder's automatic
-// layered layout cannot do a 6-wide fan or mixed title/code fonts, so this
-// generator places nodes and text explicitly using the vendored low-level
-// helpers.
+// Signals emitted by the profile page — the emitter sits just above a
+// horizontal row of audiences, connected by an orthogonal bus (elbowed
+// arrows): a short trunk down from the emitter, one horizontal line, then a
+// vertical drop into each audience.
 //
 // Regenerate:
 //   node docs/diagrams/src/signals.mjs > docs/diagrams/signals.excalidraw
@@ -16,8 +15,6 @@ import {
   baseElement,
   textElement,
   measureText,
-  boundaryPoint,
-  centre,
   newId,
 } from "../tools/excalidraw.mjs";
 
@@ -33,12 +30,14 @@ const INK = PALETTE.neutral.stroke;
 
 const MARGIN = 60;
 const NODE_W = 250;
-const NODE_H = 190;
+const NODE_H = 180;
 const NODE_GAP = 30;
-const ROW_Y = 660;
-const APP_W = 600;
-const APP_H = 110;
-const APP_Y = 130;
+const ROW_Y = 390;
+const APP_W = 480;
+const APP_H = 120;
+const APP_Y = 60;
+const BUS_DROP = 70; // trunk length below the emitter box
+const BUS_Y = APP_Y + APP_H + BUS_DROP;
 
 const audiences = [
   {
@@ -79,20 +78,6 @@ const rowCentre = rowLeft + rowW / 2;
 
 const elements = [];
 
-// Loose heading, top-left.
-elements.push(
-  mockup(
-    textElement({
-      text: "Signals emitted by nielsemmer.com",
-      x: MARGIN,
-      y: 44,
-      fontSize: 26,
-      fontFamily: TITLE_FONT,
-      strokeColor: INK,
-    }),
-  ),
-);
-
 // The emitting app, top centre.
 const app = {
   id: "app",
@@ -102,33 +87,28 @@ const app = {
   height: APP_H,
 };
 
-function centredText(text, fontFamily, fontSize, cx, topY, colour) {
-  const w = measureText(text, fontSize).width;
-  return textElement({
-    text,
-    x: Math.round(cx - w / 2),
-    y: Math.round(topY),
-    fontSize,
-    fontFamily,
-    strokeColor: colour,
-    textAlign: "left",
-    verticalAlign: "top",
-  });
-}
-
-// App title is bound to its shape (normal font); the SQLite note below it is
-// free text in code font.
+const appTitleText = "Profile page";
 const appTitleId = newId();
-const appTitleText = "nielsemmer.com profile page";
 const appTitle = mockup(
   textElement({
     id: appTitleId,
     text: appTitleText,
     x: Math.round(app.x + app.width / 2 - measureText(appTitleText, 22).width / 2),
-    y: app.y + 24,
+    y: app.y + 30,
     fontSize: 22,
     fontFamily: TITLE_FONT,
     containerId: app.id,
+    strokeColor: PALETTE.blue.stroke,
+  }),
+);
+const appNoteText = "one SQLite DB · one admin editor";
+const appNote = mockup(
+  textElement({
+    text: appNoteText,
+    x: Math.round(app.x + app.width / 2 - measureText(appNoteText, 14).width / 2),
+    y: app.y + 76,
+    fontSize: 14,
+    fontFamily: CODE_FONT,
     strokeColor: PALETTE.blue.stroke,
   }),
 );
@@ -149,18 +129,7 @@ elements.push(
   ),
 );
 elements.push(appTitle);
-elements.push(
-  mockup(
-    centredText(
-      "one SQLite DB · one admin editor",
-      CODE_FONT,
-      14,
-      app.x + app.width / 2,
-      app.y + 66,
-      PALETTE.blue.stroke,
-    ),
-  ),
-);
+elements.push(appNote);
 
 // Destination nodes in a horizontal row.
 for (let i = 0; i < audiences.length; i++) {
@@ -170,30 +139,21 @@ for (let i = 0; i < audiences.length; i++) {
   const cx = x + NODE_W / 2;
   const tone = PALETTE.green;
 
-  const node = {
-    id: a.id,
-    x,
-    y,
-    width: NODE_W,
-    height: NODE_H,
-  };
+  const node = { id: a.id, x, y, width: NODE_W, height: NODE_H };
 
   const titleId = newId();
   const title = mockup(
     textElement({
       id: titleId,
       text: a.title,
-      x: 0,
-      y: 0,
+      x: Math.round(cx - measureText(a.title, 20).width / 2),
+      y: y + 44,
       fontSize: 20,
       fontFamily: TITLE_FONT,
       containerId: node.id,
       strokeColor: tone.stroke,
     }),
   );
-  const titleSize = measureText(a.title, 20);
-  title.x = Math.round(cx - titleSize.width / 2);
-  title.y = Math.round(y + 28);
 
   elements.push(
     mockup(
@@ -207,43 +167,39 @@ for (let i = 0; i < audiences.length; i++) {
         strokeColor: tone.stroke,
         backgroundColor: tone.fill,
         roundness: { type: 3 },
-        boundElements: [
-          { type: "text", id: titleId },
-          // arrows appended below
-        ],
+        boundElements: [{ type: "text", id: titleId }],
       }),
     ),
   );
   elements.push(title);
 
   // Code-font details, free text centred inside the node.
-  let lineY = y + 82;
+  let lineY = y + 92;
   for (const line of a.code) {
-    const t = mockup(
-      textElement({
-        text: line,
-        x: Math.round(cx - measureText(line, 14).width / 2),
-        y: lineY,
-        fontSize: 14,
-        fontFamily: CODE_FONT,
-        strokeColor: INK,
-        textAlign: "left",
-        verticalAlign: "top",
-      }),
+    elements.push(
+      mockup(
+        textElement({
+          text: line,
+          x: Math.round(cx - measureText(line, 14).width / 2),
+          y: lineY,
+          fontSize: 14,
+          fontFamily: CODE_FONT,
+          strokeColor: INK,
+          textAlign: "left",
+          verticalAlign: "top",
+        }),
+      ),
     );
-    elements.push(t);
     lineY += 22;
   }
 }
 
-// Arrows from the app to each destination.
-const appNode = {
-  id: app.id,
-  x: app.x,
-  y: app.y,
-  width: app.width,
-  height: app.height,
-};
+// Elbowed connectors: trunk from the emitter, a shared horizontal bus, then a
+// vertical drop into each node's top edge.
+const appNode = { id: app.id, x: app.x, y: app.y, width: app.width, height: app.height };
+const trunkX = app.x + app.width / 2;
+const trunkTop = app.y + app.height;
+
 for (let i = 0; i < audiences.length; i++) {
   const a = audiences[i];
   const node = {
@@ -253,47 +209,52 @@ for (let i = 0; i < audiences.length; i++) {
     width: NODE_W,
     height: NODE_H,
   };
-  const p1 = boundaryPoint(appNode, centre(node));
-  const p2 = boundaryPoint(node, centre(appNode));
-  const dx = Math.round(p2.x - p1.x);
-  const dy = Math.round(p2.y - p1.y);
+  const targetX = node.x + node.width / 2;
+  const dx = Math.round(targetX - trunkX);
+  const dropY = ROW_Y - trunkTop;
+  const busDy = BUS_Y - trunkTop;
   const id = newId();
   elements.push(
     mockup(
       baseElement({
         id,
         type: "arrow",
-        x: Math.round(p1.x),
-        y: Math.round(p1.y),
+        x: Math.round(trunkX),
+        y: Math.round(trunkTop),
         width: Math.abs(dx),
-        height: Math.abs(dy),
+        height: dropY,
         strokeColor: PALETTE.blue.stroke,
         strokeWidth: 2,
         roundness: { type: 2 },
         points: [
           [0, 0],
-          [dx, dy],
+          [0, busDy],
+          [dx, busDy],
+          [dx, dropY],
         ],
         lastCommittedPoint: null,
-        startBinding: { elementId: appNode.id, focus: 0, gap: 5 },
-        endBinding: { elementId: node.id, focus: 0, gap: 5 },
+        startBinding: {
+          elementId: appNode.id,
+          focus: 0,
+          gap: 4,
+          fixedPoint: [0.5, 1],
+        },
+        endBinding: {
+          elementId: node.id,
+          focus: 0,
+          gap: 4,
+          fixedPoint: [0.5, 0],
+        },
         startArrowhead: null,
         endArrowhead: "arrow",
-        elbowed: false,
+        elbowed: true,
       }),
     ),
   );
-  // Record the binding on both endpoints.
   const appEl = elements.find((e) => e.id === appNode.id);
-  appEl.boundElements = [
-    ...(appEl.boundElements ?? []),
-    { type: "arrow", id },
-  ];
+  appEl.boundElements = [...appEl.boundElements, { type: "arrow", id }];
   const nodeEl = elements.find((e) => e.id === node.id);
-  nodeEl.boundElements = [
-    ...(nodeEl.boundElements ?? []),
-    { type: "arrow", id },
-  ];
+  nodeEl.boundElements = [...nodeEl.boundElements, { type: "arrow", id }];
 }
 
 const scene = {
