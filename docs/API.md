@@ -250,7 +250,8 @@ database through the admin UI.
 
 `backgroundDark` / `backgroundLight` are the base CSS `background` layer (a colour
 or gradient) shown beneath any background image. They are passed through
-`sanitizeCss`, which permits only `[a-zA-Z0-9#(),.%\s/-]`.
+`sanitizeCss`, which strips everything outside `[a-zA-Z0-9#(),.%\s/-]` and keeps
+only local `/assets/` `url(...)` references (rejecting `..`).
 
 Each colour scheme also has a `BackgroundSettings` object:
 
