@@ -102,6 +102,12 @@ footprint, and your data stays on your own disk.
 - **Hardened container** — non-root, read-only root filesystem, `cap_drop: ALL`,
   and no published ports.
 
+<p align="center">
+  <img src="docs/diagrams/signals.svg" alt="Signal map: the profile page emits to human visitors, link unfurlers, search crawlers, LLMs and AI agents, contact apps, and mail and PGP clients." width="100%">
+  <br>
+  <sub>One profile, six audiences: what the page emits to each. Generated from <code>docs/diagrams/src/signals.mjs</code>.</sub>
+</p>
+
 ## Quick start
 
 ### Docker (recommended)
@@ -369,6 +375,7 @@ read-only container.
   guidelines, testing, workflow, and locked decisions
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — reverse proxy, backups, upgrades
 - [docs/API.md](docs/API.md) — routes, data model, seed format, discovery endpoints
+- [docs/diagrams/](docs/diagrams/) — generated Excalidraw diagrams and their sources
 - [SECURITY.md](SECURITY.md) — threat model and hardening
 - [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) — bundled assets and licenses
 

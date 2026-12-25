@@ -22,6 +22,7 @@ actual code, commits, and design decisions of this repository.
 Related, outside this folder:
 
 - [../API.md](../API.md) — routes, data model, seed format, discovery endpoints.
+- [../diagrams/README.md](../diagrams/README.md) — generated Excalidraw diagrams, their design options and regeneration commands.
 - [../DEPLOYMENT.md](../DEPLOYMENT.md) — reverse proxy, backups, upgrades.
 - [../../SECURITY.md](../../SECURITY.md) — threat model and controls.
 - [../THIRD-PARTY.md](../THIRD-PARTY.md) — bundled assets, fonts, licences.

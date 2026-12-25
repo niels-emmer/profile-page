@@ -74,6 +74,7 @@ public/
   default-avatar.svg, favicon.png
 tests/               node:test suite (helpers in helpers.ts)
 docs/                this library + API.md, DEPLOYMENT.md, THIRD-PARTY.md, PLAN.md
+  diagrams/          generated Excalidraw diagrams + src/ generators + vendored tools (see diagrams/README.md)
 SECURITY.md          threat model and controls (repo root — GitHub only detects it there)
 ```
 
@@ -237,6 +238,23 @@ composes the final CSS `background`:
 CSS cannot set the opacity of a `background-image`, so the veil is how a faded
 image over a solid colour is achieved. See
 [decisions.md](decisions.md#adr-010-background-image-opacity-via-a-colour-veil).
+
+## Diagrams
+
+Documentation pictures are **generated**, never hand-edited in a browser
+(ADR-021). Each lives in `docs/diagrams/<name>.excalidraw`, generated from
+`docs/diagrams/src/<name>.mjs`, with a rendered `docs/diagrams/<name>.svg`
+committed beside it (GitHub markdown cannot show `.excalidraw`). Tooling is
+vendored in `docs/diagrams/tools/`. `signals.excalidraw` (the README's
+signals-to-audiences map) uses hand-placed geometry, an **elbowed bus** instead
+of straight fan arrows, Helvetica titles + Cascadia code notes, and generic
+wording — its locked options and regeneration/validation commands are in
+[../diagrams/README.md](../diagrams/README.md).
+
+**Change a diagram** — edit the generator, regenerate the `.excalidraw`, run
+`validate.mjs` and `@excalidraw/cli check` (must be **0 issues**), render the
+`.svg`, look at the rendered picture, and re-read any README alt text that
+describes it.
 
 ## Extension points
 
