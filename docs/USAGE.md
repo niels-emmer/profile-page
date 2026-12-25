@@ -10,7 +10,8 @@ Everything is edited from the built-in admin panel — no config files, no redep
 
 1. Open **`/admin`** on your site (e.g. `https://example.com/admin`, or
    `http://localhost:3000/admin` locally). You are redirected to `/login`.
-2. Sign in. A fresh install starts with the bootstrap password **`changeme`**;
+2. Sign in. A fresh install generates a random one-time bootstrap password and
+   prints it once to the container logs (`docker compose logs profile-page`);
    the first visit to `/admin` then asks you to pick your own secure password.
    You can then add two-factor authentication or a passkey in **Security**.
 3. Edit and save — changes appear on the public page immediately.
@@ -75,8 +76,8 @@ Give any link an optional description written in a small, safe Markdown subset
 hover-capable device the button reveals a card with the icon at double size, the
 title, the description, and a footer with plain **Open:** text followed by the
 URL as a link (without the scheme, dashed underline turning solid on hover).
-Touch devices keep plain tap-to-open with the card in a bottom sheet opened from
-the asterisk trigger. The rationale and the exact subset are in
+Touch devices keep plain tap-to-open; the hover card is desktop-only
+(`@media (hover: hover)`). The rationale and the exact subset are in
 [governance/decisions.md](governance/decisions.md#adr-015-safe-markdown-subset-for-link-descriptions-and-a-css-hover-card).
 
 ## Short links
@@ -168,13 +169,14 @@ out every session). The commands are in
 [DEPLOYMENT.md](DEPLOYMENT.md#configuration):
 
 ```bash
-docker exec -it profile-page node src/reset-password.ts   # resets to "changeme", clears TOTP + passkeys
+docker exec -it profile-page node src/reset-password.ts   # generates and prints a password, clears TOTP + passkeys
 docker exec -it profile-page node src/reset-mfa.ts        # clears TOTP + passkeys, keeps the password
 docker compose restart profile-page
 ```
 
-Pass a new password as the first argument to `reset-password.ts` to set it
-directly instead of resetting to `changeme`.
+With no argument, `reset-password.ts` prints a generated password once and the
+next `/admin` visit forces a change. Pass a new password as the first argument
+to set it directly (it is not echoed).
 
 ## OpenPGP key and Web Key Directory
 

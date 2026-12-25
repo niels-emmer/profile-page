@@ -24,7 +24,8 @@ services:
       resources:
         limits:
           cpus: "0.50"
-          memory: 128M
+          # Headroom for hidden scrypt threads and backup decompression (48 MB cap).
+          memory: 256M
 
 networks:
   proxy-net:

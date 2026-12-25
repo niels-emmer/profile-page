@@ -14,6 +14,8 @@ export interface TestApp {
   app: ReturnType<typeof createApp>;
   config: Config;
   db: DatabaseSync;
+  /** Password generated on a fresh install without ADMIN_PASSWORD, if any. */
+  bootstrapPassword?: string;
   cleanup: () => void;
 }
 
@@ -26,8 +28,10 @@ export function makeTestApp(
     password?: string;
     secureCookies?: boolean;
     seed?: boolean;
-    /** Omit ADMIN_PASSWORD so ensureAuth uses the 'changeme' bootstrap password. */
+    /** Omit ADMIN_PASSWORD so ensureAuth generates a bootstrap password. */
     noEnvPassword?: boolean;
+    /** Set BASE_URL for the app under test. */
+    baseUrl?: string;
   } = {},
 ): TestApp {
   const dir = mkdtempSync(join(tmpdir(), 'pp-test-'));
@@ -36,15 +40,20 @@ export function makeTestApp(
     ADMIN_PASSWORD:
       options.noEnvPassword === true ? undefined : (options.password ?? 'test-password'),
     SECURE_COOKIES: options.secureCookies === true ? 'true' : 'false',
+    BASE_URL: options.baseUrl,
   });
   const db = openDatabase(config);
   if (options.seed !== false) ensureSeeded(db);
-  const auth = ensureAuth(db, config);
+  const logs: string[] = [];
+  const auth = ensureAuth(db, config, { log: (line) => logs.push(line) });
+  const bootstrapLog = logs.find((line) => line.startsWith('Generated initial admin password: '));
+  const bootstrapPassword = bootstrapLog?.slice('Generated initial admin password: '.length);
   const app = createApp({ config, db, auth, publicDir: PUBLIC_DIR });
   return {
     app,
     config,
     db,
+    ...(bootstrapPassword !== undefined ? { bootstrapPassword } : {}),
     cleanup: () => {
       db.close();
       rmSync(dir, { recursive: true, force: true });

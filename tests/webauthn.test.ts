@@ -41,6 +41,16 @@ test('decodeCbor parses maps, arrays, byte strings, and negatives', () => {
   assert.deepEqual([...bytes], [1, 2, 3]);
   assert.throws(() => decodeCbor(Uint8Array.from([0x82, 0x01])), WebAuthnError);
   assert.throws(() => decodeCbor(Uint8Array.from([0x5f])), WebAuthnError);
+  // A long chain of CBOR tags must hit the depth limit, not overflow the stack.
+  assert.throws(
+    () => decodeCbor(Uint8Array.from([...new Array(100).fill(0xc0), 0x00])),
+    WebAuthnError,
+  );
+  // Nested containers are depth-limited too (0x81 = array of one item).
+  assert.throws(
+    () => decodeCbor(Uint8Array.from([...new Array(20).fill(0x81), 0x00])),
+    WebAuthnError,
+  );
 });
 
 test('verifyRegistration accepts an ES256 passkey and returns its JWK', () => {

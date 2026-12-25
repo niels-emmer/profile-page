@@ -25,6 +25,14 @@ test('readTar rejects traversal and absolute names', () => {
   assert.throws(() => readTar(createTar([{ name: 'a\\b.txt', data: Buffer.from('x') }])), /Unsafe/);
 });
 
+test('readTar enforces a maximum entry count', () => {
+  const tar = createTar([
+    { name: 'a.txt', data: Buffer.from('x') },
+    { name: 'b.txt', data: Buffer.from('y') },
+  ]);
+  assert.throws(() => readTar(tar, 1), /Too many tar entries/);
+});
+
 test('readTar rejects truncated data', () => {
   const full = createTar([{ name: 'a.txt', data: Buffer.alloc(600, 1) }]);
   assert.throws(() => readTar(full.subarray(0, 512 + 100)), /Truncated/);

@@ -15,7 +15,7 @@ import type {
   ThemeMode,
   ThemeSettings,
 } from './types.ts';
-import { MAX_SHORTLINK_LENGTH, isEmail, isTelephone } from './validate.ts';
+import { MAX_SHORTLINK_LENGTH, isEmail, isSafeAssetRef, isTelephone } from './validate.ts';
 
 const BADGE_SVG =
   '<svg class="badge" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" aria-hidden="true">' +
@@ -32,12 +32,19 @@ export { escapeHtml };
 /**
  * Allow only characters that can appear in a CSS colour or gradient value.
  * Removing `<`, `>`, `;`, `:`, quotes, and braces blocks `</style>` breakout and
- * declaration injection. `url(...)` is deliberately permitted so
- * `backgroundValue` can emit local asset shorthands; the CSP keeps any fetch
- * same-origin, and every stored theme value is owner-controlled.
+ * declaration injection. `url(...)` is only permitted for local `/assets/`
+ * paths so `backgroundValue` can emit asset shorthands without allowing a
+ * protocol-relative or external reference.
  */
 export function sanitizeCss(value: string): string {
-  return value.replace(/[^a-zA-Z0-9#(),.%\s/-]/g, '');
+  return value
+    .replace(/[^a-zA-Z0-9#(),.%\s/-]/g, '')
+    .replace(/url\(([^()]*(?:\([^()]*\)[^()]*)*)\)/gi, (_match: string, inner: string) => {
+      const target = inner.trim();
+      return /^\/assets\/[A-Za-z0-9._/-]+$/.test(target) && !target.includes('..')
+        ? `url(${target})`
+        : '';
+    });
 }
 
 /** MIME type for an image path, derived from the (validated) file extension. */
@@ -74,7 +81,7 @@ function hexToRgb(hex: string): string | null {
  */
 export function backgroundValue(base: string, bg: BackgroundSettings): string {
   const behind = bg.color ?? base;
-  if (bg.imagePath === null) return sanitizeCss(behind);
+  if (bg.imagePath === null || !isSafeAssetRef(bg.imagePath)) return sanitizeCss(behind);
   const size = bg.size === 'stretch' ? '100% 100%' : bg.size;
   const image = `url(${bg.imagePath}) ${bg.position}/${size} ${bg.repeat} ${bg.attachment}`;
   const rgb = bg.color !== null ? hexToRgb(bg.color) : null;
@@ -545,7 +552,7 @@ export function renderSetPasswordPage(csrfToken: string, error?: string): string
 <main class="admin-card admin-card--narrow">
   <div class="admin-card-header">
     <h1 class="admin-title">Set your password</h1>
-    <p class="admin-card-description">You are using the default password. Choose a secure one to continue.</p>
+    <p class="admin-card-description">You are using the bootstrap password. Choose a secure one to continue.</p>
   </div>
   ${banner}
   <form method="post" action="/admin/set-password" class="admin-form">

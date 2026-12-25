@@ -74,17 +74,16 @@ export function isHttpUrl(value: string): boolean {
   }
 }
 
+/** A local asset path: `/assets/` plus dot-free, safe segments (no `%`, `..`, query). */
+const ASSET_REF = /^\/assets\/(?:[A-Za-z0-9][A-Za-z0-9._-]*\/)*[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
 /**
  * Asset references must point at a local bundled or uploaded asset. External
- * URLs are rejected because the CSP only permits `img-src 'self'`.
+ * URLs and encoded traversal are rejected because the CSP only permits
+ * `img-src 'self'`.
  */
 export function isSafeAssetRef(value: string): boolean {
-  return (
-    value.startsWith('/assets/') &&
-    !value.includes('..') &&
-    !value.includes('\\') &&
-    !CONTROL_CHARS.test(value)
-  );
+  return ASSET_REF.test(value) && !value.includes('..') && !CONTROL_CHARS.test(value);
 }
 
 /** Reject traversal attempts before they reach the static file handler. */

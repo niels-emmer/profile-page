@@ -69,10 +69,16 @@ test('escapeHtml escapes every special character', () => {
   assert.equal(escapeHtml(`<>&"'`), '&lt;&gt;&amp;&quot;&#39;');
 });
 
-test('sanitizeCss strips markup and url() payloads', () => {
+test('sanitizeCss strips markup and non-local url() payloads', () => {
   const cleaned = sanitizeCss('</style><script>alert(1)</script>');
   assert.ok(!cleaned.includes('<') && !cleaned.includes('>'));
-  assert.equal(sanitizeCss('url(javascript:alert(1))'), 'url(javascriptalert(1))');
+  assert.equal(sanitizeCss('url(javascript:alert(1))'), '');
+  assert.equal(sanitizeCss('url(//evil.example/x.png)'), '');
+  assert.equal(sanitizeCss('url(/assets/../secret)'), '');
+  assert.equal(
+    sanitizeCss('url(/assets/x.png) url(https://evil.example)').trim(),
+    'url(/assets/x.png)',
+  );
 });
 
 test('sanitizeCss preserves a local background shorthand', () => {

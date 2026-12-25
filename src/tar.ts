@@ -73,7 +73,7 @@ function assertSafeName(name: string): void {
   }
 }
 
-export function readTar(buffer: Buffer): TarEntry[] {
+export function readTar(buffer: Buffer, maxEntries = Number.POSITIVE_INFINITY): TarEntry[] {
   const entries: TarEntry[] = [];
   let offset = 0;
 
@@ -91,6 +91,9 @@ export function readTar(buffer: Buffer): TarEntry[] {
     if (typeflag === '0' || typeflag === '\0' || typeflag === '') {
       assertSafeName(fullName);
       if (offset + size > buffer.length) throw new Error('Truncated tar entry');
+      if (entries.length >= maxEntries) {
+        throw new Error(`Too many tar entries (max ${maxEntries})`);
+      }
       entries.push({ name: fullName, data: buffer.subarray(offset, offset + size) });
     } else if (typeflag === '5' || typeflag === 'g' || typeflag === 'x' || typeflag === 'L') {
       // Directory or metadata entry: skip.

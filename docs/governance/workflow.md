@@ -54,16 +54,19 @@ Base off an up-to-date `main`; delete the branch once merged.
 ## Pull requests
 
 1. Push the branch and open a PR (the template asks What / Why / How / Checklist).
-2. **CI must pass** — `.github/workflows/ci.yml` runs `npm run typecheck` and
-   `npm test` on every PR.
+2. **CI must pass** — `.github/workflows/ci.yml` runs
+   `npm audit --omit=dev --audit-level=high`, `npm run typecheck`, and `npm test`
+   on every PR.
 3. Merge through the PR. `main` is the source of truth; do not bypass it.
 
 **Merge strategy.** The history is **linear**. Feature/fix PRs are merged with a
 **rebase merge** so each commit lands on `main` in order without a merge node.
 Dependabot PRs are squash-merged (hence the `(#N)` suffix on those commits).
 
-> Branch protection note: even for a trivial change, use a branch and a PR. A
-> green CI run and a reviewable diff are the point.
+`main` is branch-protected (a PR plus a passing required CI check; force-pushes
+and deletions are blocked) and CodeQL default code scanning is enabled. Even for
+a trivial change, use a branch and a PR — a green CI run and a reviewable diff
+are the point.
 
 ## Versioning and releases
 

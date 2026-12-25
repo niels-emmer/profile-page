@@ -24,10 +24,23 @@ network, with no published ports. It does not implement TLS itself.
 - **Sessions** — stateless HMAC-SHA256 tokens (`<expiry-ms>.<hmac>`), 7-day TTL.
   The cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` when `SECURE_COOKIES` is
   on (default in production). Changing the password rotates the session secret,
-  invalidating all existing sessions.
+  invalidating all existing sessions; signing out with a valid session also
+  rotates it, so the old token cannot be replayed. Token signatures are compared
+  as fixed-length byte buffers, so a crafted multibyte cookie is rejected rather
+  than throwing.
+- **Bootstrap password** — a fresh install without `ADMIN_PASSWORD` generates a
+  random one-time password, prints it once to the logs, and sets a
+  `must_change` flag that forces a new password at `/admin/set-password`. The
+  former well-known `changeme` password is no longer used (and is rejected as
+  `ADMIN_PASSWORD`); an existing install still on it is moved into the
+  forced-change flow on the next boot.
 - **Rate limiting** — 5 failed logins per 15 minutes per client IP. The client IP
-  is taken from the **last** `X-Forwarded-For` entry, i.e. the address appended by
-  the trusted proxy; earlier entries are client-controlled and ignored.
+  is taken from the **last valid IP** `X-Forwarded-For` entry, i.e. the address
+  appended by the trusted proxy; earlier entries are client-controlled and
+  ignored. The attempt is reserved before the password check, so concurrent
+  requests cannot all slip past the limiter while the first one is hashing, and
+  password hashing/verification runs asynchronously off the event loop. The
+  in-memory limiter map is bounded and evicts expired/oldest keys.
 - **CSRF** — double-submit cookie on every state-changing POST, including
   `/logout`. The token is a 32-byte random value in a non-`HttpOnly` cookie,
   echoed in a hidden form field and compared with `timingSafeEqual`.
@@ -80,29 +93,37 @@ network, with no published ports. It does not implement TLS itself.
 - **HTML** — all user-controlled interpolated values pass through `escapeHtml`
   (server-generated numeric IDs are emitted directly).
 - **CSS** — admin-supplied colour/gradient values pass through `sanitizeCss`,
-  which strips everything outside `[a-zA-Z0-9#(),.%\s/-]`. Removing `<`, `>`,
-  `;`, `:`, quotes, and braces blocks `</style>` breakout and declaration
-  injection. `url(...)` is deliberately preserved so the renderer can emit local
-  background shorthands such as `url(/assets/uploads/bg.jpg) center/cover
-  no-repeat fixed`; `default-src 'self'` blocks any external fetch, and the
-  values are owner-controlled. Colour fields from `<input type="color">` are
-  additionally checked with `isHexColor` before they are stored.
+  which strips everything outside `[a-zA-Z0-9#(),.%\s/-]` and removes any
+  `url(...)` that does not point at `/assets/`. Removing `<`, `>`, `;`, `:`,
+  quotes, and braces blocks `</style>` breakout and declaration injection. Local
+  `url(...)` is preserved so the renderer can emit background shorthands such as
+  `url(/assets/uploads/bg.jpg) center/cover no-repeat fixed`; `backgroundValue`
+  also re-checks the stored path with `isSafeAssetRef`. Colour fields from
+  `<input type="color">` are additionally checked with `isHexColor` before they
+  are stored.
 - **URLs** — link URLs must parse as `http:` or `https:` and may not contain
   control characters (CR/LF are stripped by `new URL()`, so they are rejected on
-  the raw value). `faviconPath` and image-type `iconValue` must be a local
-  `/assets/` path (external URLs are rejected, matching the `img-src 'self'` CSP).
+  the raw value). `faviconPath` and image-type `iconValue` must match a strict
+  local `/assets/` path allow-list (no `%`, `..`, query, or backslash; external
+  URLs are rejected, matching the `img-src 'self'` CSP).
 - **Forwarded headers** — absolute URLs (canonical, `og:url`, JSON-LD, sitemap,
-  vCard, WebFinger) use `BASE_URL` when set. Otherwise `X-Forwarded-Host` /
-  `X-Forwarded-Proto` are used, but only when the host matches a hostname
-  pattern; malformed or empty values fall back to the request host. **Set
-  `BASE_URL` in production** so forwarded headers are not trusted at all.
+  vCard, WebFinger, short links, WebAuthn RP ID/origin) use `BASE_URL` when set.
+  Otherwise the request's own `Host` header (set by the trusted proxy) and
+  `X-Forwarded-Proto` are used. **`X-Forwarded-Host` is never trusted**: on
+  proxies that pass it through it is client-controlled and would poison those
+  URLs. **`BASE_URL` is required when `NODE_ENV=production`** (the app refuses to
+  start without it), so production never derives these from request headers.
+  The documented nginx config also overwrites `Host` and `X-Forwarded-For`; it
+  must not pass a client-supplied `X-Forwarded-For` through unchanged.
 - **Seeds** — `src/seed.ts` applies the same URL, asset-path, and OpenPGP-key
   validation as the admin routes before writing anything.
 - **Backup restore** — an uploaded archive is size-capped (50 MB compressed,
-  100 MB decompressed), parsed with a dependency-free tar reader that rejects
-  absolute paths, traversal, symlinks, and device nodes, and validated in full
-  before anything is written. Uploads must be JPEG/PNG/WebP by magic bytes or an
-  SVG, which is stripped of `<script>`, `on*` handlers, and `javascript:` URLs.
+  48 MB decompressed, 2000 entries, 1 MB seed, 16 MB per upload), parsed with a
+  dependency-free tar reader that rejects absolute paths, traversal, symlinks,
+  and device nodes, and validated in full before anything is written. Uploads
+  must be JPEG/PNG/WebP by magic bytes and the archive filename's extension must
+  match the detected type; SVG and disguised files are rejected, and upload
+  names must be plain dot-free basenames.
 - **Uploads** — validated by magic bytes (JPEG, PNG, WebP only), capped at 5 MB
   (8 MB for background images), and written under a random 16-byte hex filename.
   The client filename is never used, so it cannot influence the path. SVG is
@@ -121,7 +142,8 @@ network, with no published ports. It does not implement TLS itself.
   decodes the path and rejects `..`, NUL, and backslashes, on top of the static
   handler's own guard.
 - **Passkeys / WebAuthn** — every browser-supplied field is base64url-validated
-  and bounded: CBOR is depth-, length-, and bounds-checked; only COSE EC2
+  and bounded: CBOR is depth-, length-, and bounds-checked (including tag
+  nesting); only COSE EC2
   P-256 (ES256), RSA (RS256), and Ed25519 (EdDSA) keys are accepted and the key
   is checked with `createPublicKey`; registration and assertion verify the
   ceremony type, challenge (against the signed challenge cookie), origin, RP ID
@@ -165,6 +187,8 @@ There are no inline scripts — `script-src 'self'` is strict.
 - `cap_drop: ALL`, `no-new-privileges: true`.
 - No published ports; reachable only on the external network named in
   `PROXY_NETWORK` (default `proxy-net`).
+- 256 MB memory limit, leaving headroom for async scrypt threads and a 48 MB
+  backup decompression.
 - Healthcheck on `/health`.
 
 ## Accepted risks
@@ -172,15 +196,16 @@ There are no inline scripts — `script-src 'self'` is strict.
 These are known and deliberate for a single-user personal page:
 
 - **scrypt uses Node's defaults** (N=16384, r=8, p=1), below the OWASP
-  recommendation of N=2^17. Acceptable for a single account with a strong password.
-- **Bootstrap-password takeover window.** A fresh install starts with the
-  well-known password `changeme` and the first `/admin` visit forces a change.
-  Anyone who can reach `/login` before the owner changes it can log in with
-  `changeme` and take over the admin. The container publishes no ports, but the
-  reverse proxy makes `/login` internet-reachable; mitigation is to complete the
-  first login (and change the password) immediately on a fresh install before
-  exposing the site. Forgot the password later? `docker exec -it profile-page
-  node src/reset-password.ts` then restart.
+  recommendation of N=2^17. Acceptable for a single account with a strong
+  password. Requests use the async `crypto.scrypt` (off the event loop); boot
+  and CLI hashing stay synchronous. The container memory limit is 256 MB to
+  leave room for hidden scrypt threads and a backup restore.
+- **Bootstrap password is written to logs once.** A fresh install prints the
+  generated one-time password to the container log so the owner can read it;
+  restrict log access accordingly and change the password promptly (first login
+  forces it). `reset-password.ts` with no argument does the same.
+- **Public read-only routes are not rate-limited in the app.** Add request
+  limits/caching at the reverse proxy/CDN for `/` and the discovery endpoints.
 - **Request bodies are buffered before validation.** Every state-changing POST is
   size-capped before its body is read: text forms (`/admin/profile`,
   `/admin/theme`, `/admin/identity`, `/admin/links`, reorder/delete/remove
@@ -192,7 +217,8 @@ These are known and deliberate for a single-user personal page:
   The mail-based key update and confirmation protocol is not implemented; key
   changes are made in the admin panel.
 - **No account lockout beyond the IP rate limit.** A distributed attacker with
-  many source IPs is not throttled.
+  many source IPs is not throttled. The in-memory limiter is bounded and resets
+  on restart.
 - **TOTP secret is stored unencrypted in the database.** `auth.totp_secret` is a
   base32 shared secret (an active secret, or a pending setup secret). It lives in
   the same local SQLite file as the password hash and session secret, which is

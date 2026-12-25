@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -190,21 +190,35 @@ test('restoreBackup rejects invalid archives without writing', () => {
   }
 });
 
-test('restoreBackup strips active content from SVG uploads', () => {
+test('restoreBackup rejects SVG and non-image disguised uploads', () => {
   const fixture = makeFixture();
   try {
     const svg =
       '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><rect onload="x()" width="1"/></svg>';
-    const archive = gzipSync(
+    const svgArchive = gzipSync(
       createTar([
         { name: 'seed.json', data: Buffer.from(JSON.stringify(SEED)) },
         { name: 'uploads/icon.svg', data: Buffer.from(svg) },
       ]),
     );
-    restoreBackup(fixture.db, fixture.config.uploadsDir, archive);
-    const written = readFileSync(join(fixture.config.uploadsDir, 'icon.svg'), 'utf8');
-    assert.ok(!written.includes('<script'));
-    assert.ok(!written.includes('onload'));
+    assert.throws(
+      () => restoreBackup(fixture.db, fixture.config.uploadsDir, svgArchive),
+      /Unsupported file/,
+    );
+
+    // A PNG renamed to an HTML/JS extension is rejected too: the extension
+    // must match the detected image type.
+    const mismatch = gzipSync(
+      createTar([
+        { name: 'seed.json', data: Buffer.from(JSON.stringify(SEED)) },
+        { name: 'uploads/x.html', data: PNG },
+      ]),
+    );
+    assert.throws(
+      () => restoreBackup(fixture.db, fixture.config.uploadsDir, mismatch),
+      /extension does not match/,
+    );
+    assert.deepEqual(readdirSync(fixture.config.uploadsDir), []);
   } finally {
     dispose(fixture);
   }

@@ -86,7 +86,8 @@ Feature-by-feature guides live in the [user guide](docs/USAGE.md).
 git clone https://github.com/niels-emmer/profile-page.git
 cd profile-page
 cp .env.example .env
-# set PROXY_NETWORK in .env to the Docker network your reverse proxy is on
+# set BASE_URL to your public HTTPS origin (required in production) and
+# PROXY_NETWORK to the Docker network your reverse proxy is on
 docker compose up -d --build
 ```
 
@@ -101,9 +102,10 @@ Once it is running, open `/admin` on your domain to edit your profile — see
 ### Behind a reverse proxy
 
 Any TLS-terminating proxy works (Nginx Proxy Manager, Caddy, Traefik). It must
-share the Docker network named in `PROXY_NETWORK`, and `BASE_URL` should be set
-to your public HTTPS URL so absolute URLs (canonical, `og:url`, sitemap, vCard)
-are correct. Nginx config and forwarding notes:
+share the Docker network named in `PROXY_NETWORK`, and `BASE_URL` must be set to
+your public HTTPS origin (the container requires it in production) so absolute
+URLs (canonical, `og:url`, sitemap, vCard) and the WebAuthn RP ID are correct.
+Nginx config and forwarding notes:
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#reverse-proxy-nginx).
 
 ### Local (no Docker)
@@ -122,9 +124,10 @@ Everything is edited from the built-in admin panel — no config files, no redep
 
 1. Open **`/admin`** on your site (e.g. `https://example.com/admin`, or
    `http://localhost:3000/admin` locally). You are redirected to `/login`.
-2. Sign in. A fresh install starts with the bootstrap password **`changeme`**;
-   the first visit to `/admin` then asks you to pick your own secure password.
-   You can then add two-factor authentication or a passkey in **Security**.
+2. Sign in with the random bootstrap password printed once to the container
+   logs on first start (`docker compose logs profile-page`); the first visit to
+   `/admin` then asks you to pick your own secure password. You can then add
+   two-factor authentication or a passkey in **Security**.
 3. Edit and save — changes appear on the public page immediately.
 
 The panel covers **Profile, Identity, Theme, Avatar, Preview, Favicon,
@@ -184,10 +187,11 @@ format and validation rules are in
 
 ## Security
 
-See [SECURITY.md](SECURITY.md). Highlights: scrypt password hashing, optional
-TOTP and phishing-resistant passkey sign-in (hand-written, zero dependencies),
+See [SECURITY.md](SECURITY.md). Highlights: scrypt password hashing (async on
+the request path), random one-time bootstrap password, optional TOTP and
+phishing-resistant passkey sign-in (hand-written, zero dependencies),
 replay-protected codes, signed HttpOnly `SameSite=Lax` cookies, CSRF protection,
-login rate limiting across both sign-in steps, upload validation, OpenPGP key
+rate limiting across both sign-in steps, upload/backup validation, OpenPGP key
 validation, strict security headers, parameterised SQL, and a non-root,
 read-only container.
 
