@@ -3,6 +3,7 @@ import { DEFAULT_ENTITY } from './defaults.ts';
 import { escapeHtml } from './html.ts';
 import { renderMarkdown } from './markdown.ts';
 import { QR_QUIET_ZONE, qrMatrix, qrPathData } from './qr.ts';
+import { otpauthUri } from './totp.ts';
 import type {
   BackgroundPosition,
   BackgroundSettings,
@@ -429,8 +430,45 @@ export function renderLlmsTxt(
 
 /* ------------------------------- login page ---------------------------- */
 
-export function renderLoginPage(csrfToken: string, error?: string): string {
+export interface LoginPageOptions {
+  /** At least one passkey is enrolled; show the passkey sign-in button. */
+  passkeyAvailable?: boolean;
+  /** Only a passkey can sign in (no password+TOTP path). */
+  passwordDisabled?: boolean;
+}
+
+export function renderLoginPage(
+  csrfToken: string,
+  error?: string,
+  options: LoginPageOptions = {},
+): string {
   const banner = error !== undefined ? `<p class="admin-error">${escapeHtml(error)}</p>` : '';
+  const passkeyAvailable = options.passkeyAvailable === true;
+  const passwordDisabled = options.passwordDisabled === true;
+  const description =
+    passwordDisabled
+      ? 'Sign in with your passkey to continue.'
+      : passkeyAvailable
+        ? 'Sign in with your password (then a 2FA code if enabled) or use a passkey.'
+        : 'Enter your admin password to continue.';
+  const passkeyBlock = passkeyAvailable
+    ? `  <div class="admin-subsection">
+    <h2 class="admin-subsection-title">Passkey</h2>
+    <p class="admin-subsection-description">Use the passkey saved on this device.</p>
+    <button type="button" class="admin-button" data-passkey-login data-csrf="${escapeHtml(csrfToken)}">Sign in with passkey</button>
+    <p class="admin-field-hint" data-passkey-status role="status"></p>
+  </div>
+`
+    : '';
+  const passwordBlock = passwordDisabled
+    ? '  <p class="admin-muted">Password sign-in is disabled while a passkey is enrolled.</p>'
+    : `  <form method="post" action="/login" class="admin-form">
+    <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
+    <label class="admin-field">Password
+      <input type="password" name="password" autocomplete="current-password" required autofocus>
+    </label>
+    <button type="submit" class="admin-button">Sign in</button>
+  </form>`;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -445,16 +483,45 @@ export function renderLoginPage(csrfToken: string, error?: string): string {
 <main class="admin-card admin-card--narrow">
   <div class="admin-card-header">
     <h1 class="admin-title">Sign in</h1>
-    <p class="admin-card-description">Enter your admin password to continue.</p>
+    <p class="admin-card-description">${description}</p>
   </div>
   ${banner}
-  <form method="post" action="/login" class="admin-form">
+${passkeyBlock}${passwordBlock}
+</main>
+<script src="/assets/js/auth.js" defer></script>
+</body>
+</html>
+`;
+}
+
+/** Second step of a password + TOTP sign-in. */
+export function renderTotpPage(csrfToken: string, error?: string): string {
+  const banner = error !== undefined ? `<p class="admin-error">${escapeHtml(error)}</p>` : '';
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Two-factor authentication</title>
+<link rel="stylesheet" href="/assets/css/style.css">
+<link rel="stylesheet" href="/assets/css/admin.css">
+</head>
+<body class="admin-body">
+<main class="admin-card admin-card--narrow">
+  <div class="admin-card-header">
+    <h1 class="admin-title">Two-factor authentication</h1>
+    <p class="admin-card-description">Enter the 6-digit code from your authenticator app.</p>
+  </div>
+  ${banner}
+  <form method="post" action="/login/totp" class="admin-form">
     <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
-    <label class="admin-field">Password
-      <input type="password" name="password" autocomplete="current-password" required autofocus>
+    <label class="admin-field">Authentication code
+      <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus>
     </label>
-    <button type="submit" class="admin-button">Sign in</button>
+    <button type="submit" class="admin-button">Verify</button>
   </form>
+  <p class="admin-muted"><a class="admin-link" href="/login">Use a different sign-in method</a></p>
 </main>
 </body>
 </html>
@@ -514,6 +581,17 @@ export interface AdminContext {
   error?: string;
   /** True when ADMIN_PASSWORD is set, so a UI password change is temporary. */
   passwordManagedByEnv: boolean;
+  /** TOTP second factor state. */
+  totpEnabled?: boolean;
+  /** Pending (not yet confirmed) TOTP secret, empty when none/enabled. */
+  totpSecret?: string;
+  /** Enrolled passkeys for the Security section. */
+  passkeys?: Array<{
+    id: number;
+    label: string;
+    createdAt: string;
+    lastUsedAt: string | null;
+  }>;
   /** Absolute site URL; shown as the short-link prefix in the editor. */
   baseUrl?: string;
 }
@@ -863,12 +941,115 @@ function renderLinkEditor(
 </details>`;
 }
 
-function securitySection(csrfToken: string, passwordManagedByEnv: boolean): string {
+function totpSubsection(
+  csrfToken: string,
+  enabled: boolean,
+  pendingSecret: string,
+  baseUrl: string | undefined,
+): string {
+  if (enabled) {
+    return `<div class="admin-subsection">
+      <h3 class="admin-subsection-title">Two-factor authentication</h3>
+      <p class="admin-subsection-description">Enabled — your password now requires a 6-digit code from your authenticator app. Disabling signs out all other sessions.</p>
+      <form method="post" action="/admin/totp/disable" class="admin-form" data-confirm="Disable two-factor authentication?">
+        <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
+        ${field('Current password', 'currentPassword', '', 'password')}
+        <div class="admin-actions"><button type="submit" class="admin-button admin-button--danger">Disable two-factor authentication</button></div>
+      </form>
+    </div>`;
+  }
+  if (pendingSecret.length > 0) {
+    const host = (() => {
+      try {
+        return baseUrl !== undefined ? new URL(baseUrl).hostname : 'profile-page';
+      } catch {
+        return 'profile-page';
+      }
+    })();
+    const uri = otpauthUri(pendingSecret, host);
+    const qr = renderQrCode(uri);
+    return `<div class="admin-subsection">
+      <h3 class="admin-subsection-title">Two-factor authentication</h3>
+      <p class="admin-subsection-description">Scan this QR code with your authenticator app (or enter the key manually), then confirm with a generated code to enable.</p>
+      ${qr !== null ? `<div>${qr}</div>` : ''}
+      <p class="admin-muted">Manual key: <code>${escapeHtml(pendingSecret)}</code></p>
+      <form method="post" action="/admin/totp/enable" class="admin-form">
+        <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
+        <label class="admin-field">Code from your authenticator app
+          <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        </label>
+        <div class="admin-actions"><button type="submit" class="admin-button">Enable two-factor authentication</button></div>
+      </form>
+      <form method="post" action="/admin/totp/cancel" class="admin-form">
+        <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
+        <div class="admin-actions"><button type="submit" class="admin-button admin-button--outline">Cancel setup</button></div>
+      </form>
+    </div>`;
+  }
+  return `<div class="admin-subsection">
+    <h3 class="admin-subsection-title">Two-factor authentication</h3>
+    <p class="admin-subsection-description">Require a 6-digit code from an authenticator app (Google Authenticator, Aegis, 1Password, …) in addition to your password. Standard TOTP: SHA-1, 30-second codes. Confirm your current password to start setup.</p>
+    <form method="post" action="/admin/totp/begin" class="admin-form">
+      <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
+      ${field('Current password', 'currentPassword', '', 'password')}
+      <div class="admin-actions"><button type="submit" class="admin-button">Set up authenticator app</button></div>
+    </form>
+  </div>`;
+}
+
+function passkeySubsection(
+  csrfToken: string,
+  passkeys: Array<{ id: number; label: string; createdAt: string; lastUsedAt: string | null }>,
+): string {
+  const list =
+    passkeys.length === 0
+      ? '<p class="admin-muted">No passkeys registered yet.</p>'
+      : passkeys
+          .map(
+            (passkey) => `<div class="admin-subsection">
+      <h4 class="admin-subsection-title">${escapeHtml(passkey.label)}</h4>
+      <p class="admin-subsection-description">Added ${escapeHtml(passkey.createdAt)} UTC${passkey.lastUsedAt !== null ? ` · last used ${escapeHtml(passkey.lastUsedAt)} UTC` : ''}</p>
+      <form method="post" action="/admin/passkeys/${passkey.id}/delete" class="admin-form" data-confirm="Remove this passkey?">
+        <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
+        ${field('Current password', 'currentPassword', '', 'password')}
+        <div class="admin-actions"><button type="submit" class="admin-button admin-button--danger">Remove passkey</button></div>
+      </form>
+    </div>`,
+          )
+          .join('\n');
+  return `<div class="admin-subsection">
+    <h3 class="admin-subsection-title">Passkeys</h3>
+    <p class="admin-subsection-description">Sign in with your device's passkey (Touch ID, Windows Hello, a security key) instead of a password. While a passkey is enrolled, the password alone cannot sign in; sign in with the passkey from the login page.</p>
+    ${list}
+    <label class="admin-field">Passkey name
+      <input type="text" name="passkeyLabel" value="My device" maxlength="64" autocomplete="off">
+    </label>
+    <label class="admin-field">Current password
+      <input type="password" name="passkeyCurrentPassword" autocomplete="current-password">
+    </label>
+    <div class="admin-actions">
+      <button type="button" class="admin-button" data-passkey-register data-csrf="${escapeHtml(csrfToken)}">Add passkey</button>
+    </div>
+    <p class="admin-field-hint" data-passkey-status role="status"></p>
+    <p class="admin-muted">Adding or removing a passkey signs out all other sessions. Passkey sign-in needs a browser and device that support WebAuthn (HTTPS or localhost).</p>
+  </div>`;
+}
+
+function securitySection(
+  csrfToken: string,
+  passwordManagedByEnv: boolean,
+  state: {
+    totpEnabled: boolean;
+    totpSecret: string;
+    passkeys: Array<{ id: number; label: string; createdAt: string; lastUsedAt: string | null }>;
+    baseUrl: string | undefined;
+  },
+): string {
   const note = passwordManagedByEnv
     ? '<p class="admin-muted">The password is managed by the ADMIN_PASSWORD environment variable and will be restored on restart, which also signs out all sessions.</p>'
     : '';
   return `<section id="security" class="admin-card">
-    ${cardHeader('Security', 'Change your admin password. All other sessions are signed out.')}
+    ${cardHeader('Security', 'Change your admin password and add a second factor — an authenticator app code or a passkey.')}
     ${note}
     <form method="post" action="/admin/password" class="admin-form">
       <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
@@ -877,6 +1058,8 @@ function securitySection(csrfToken: string, passwordManagedByEnv: boolean): stri
       ${field('Confirm new password', 'confirmPassword', '', 'password')}
       <div class="admin-actions"><button type="submit" class="admin-button">Change password</button></div>
     </form>
+    ${totpSubsection(csrfToken, state.totpEnabled, state.totpSecret, state.baseUrl)}
+    ${passkeySubsection(csrfToken, state.passkeys)}
   </section>`;
 }
 
@@ -1102,12 +1285,18 @@ export function renderAdminPage(ctx: AdminContext): string {
     </div>
   </section>
 
-  ${securitySection(csrfToken, passwordManagedByEnv)}
+  ${securitySection(csrfToken, passwordManagedByEnv, {
+    totpEnabled: ctx.totpEnabled === true,
+    totpSecret: ctx.totpSecret ?? '',
+    passkeys: ctx.passkeys ?? [],
+    baseUrl: ctx.baseUrl,
+  })}
 
     </div>
   </div>
 </main>
 <script src="/assets/js/admin.js" defer></script>
+<script src="/assets/js/auth.js" defer></script>
 </body>
 </html>
 `;

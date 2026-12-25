@@ -52,7 +52,26 @@ CREATE TABLE IF NOT EXISTS auth (
   password_hash TEXT NOT NULL,
   password_salt TEXT NOT NULL,
   session_secret TEXT NOT NULL,
+  totp_secret   TEXT NOT NULL DEFAULT '',
+  totp_enabled  INTEGER NOT NULL DEFAULT 0,
+  totp_last_step INTEGER NOT NULL DEFAULT -1,
   updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS passkeys (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  credential_id TEXT NOT NULL UNIQUE,
+  public_key    TEXT NOT NULL,
+  algorithm     TEXT NOT NULL,
+  counter       INTEGER NOT NULL DEFAULT 0,
+  label         TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  last_used_at  TEXT
+);
+
+CREATE TABLE IF NOT EXISTS used_challenges (
+  challenge  TEXT PRIMARY KEY,
+  expires_at INTEGER NOT NULL
 );
 `;
 
@@ -88,6 +107,21 @@ function migrateSchema(db: DatabaseSync): void {
   db.exec(
     'CREATE UNIQUE INDEX IF NOT EXISTS links_shortlink_unique ON links(shortlink) WHERE shortlink IS NOT NULL',
   );
+
+  // Second-factor state added after the auth table first shipped. Additive
+  // columns with defaults, so existing rows stay valid.
+  const authColumns = db.prepare('PRAGMA table_info(auth)').all() as unknown as Array<{
+    name: string;
+  }>;
+  if (!authColumns.some((column) => column.name === 'totp_secret')) {
+    db.exec("ALTER TABLE auth ADD COLUMN totp_secret TEXT NOT NULL DEFAULT ''");
+  }
+  if (!authColumns.some((column) => column.name === 'totp_enabled')) {
+    db.exec('ALTER TABLE auth ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!authColumns.some((column) => column.name === 'totp_last_step')) {
+    db.exec('ALTER TABLE auth ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT -1');
+  }
 }
 
 /* ------------------------------- profile ------------------------------- */
@@ -406,28 +440,191 @@ export interface AuthRecord {
   passwordHash: string;
   passwordSalt: string;
   sessionSecret: string;
+  /** Pending (not yet confirmed) or active TOTP base32 secret; '' when none. */
+  totpSecret: string;
+  totpEnabled: boolean;
+  /** Last accepted TOTP time step, for replay rejection (-1 when none). */
+  totpLastStep: number;
 }
 
 export function getAuth(db: DatabaseSync): AuthRecord | undefined {
   const row = db
-    .prepare('SELECT password_hash, password_salt, session_secret FROM auth WHERE id = 1')
-    .get() as { password_hash: string; password_salt: string; session_secret: string } | undefined;
+    .prepare(
+      `SELECT password_hash, password_salt, session_secret,
+              totp_secret, totp_enabled, totp_last_step
+       FROM auth WHERE id = 1`,
+    )
+    .get() as
+    | {
+        password_hash: string;
+        password_salt: string;
+        session_secret: string;
+        totp_secret: string;
+        totp_enabled: number;
+        totp_last_step: number;
+      }
+    | undefined;
   if (row === undefined) return undefined;
   return {
     passwordHash: row.password_hash,
     passwordSalt: row.password_salt,
     sessionSecret: row.session_secret,
+    totpSecret: row.totp_secret,
+    totpEnabled: row.totp_enabled === 1,
+    totpLastStep: row.totp_last_step,
   };
 }
 
 export function saveAuth(db: DatabaseSync, auth: AuthRecord): void {
   db.prepare(
-    `INSERT INTO auth (id, password_hash, password_salt, session_secret, updated_at)
-     VALUES (1, ?, ?, ?, datetime('now'))
+    `INSERT INTO auth (id, password_hash, password_salt, session_secret,
+                       totp_secret, totp_enabled, totp_last_step, updated_at)
+     VALUES (1, ?, ?, ?, ?, ?, ?, datetime('now'))
      ON CONFLICT(id) DO UPDATE SET
        password_hash = excluded.password_hash,
        password_salt = excluded.password_salt,
        session_secret = excluded.session_secret,
+       totp_secret = excluded.totp_secret,
+       totp_enabled = excluded.totp_enabled,
+       totp_last_step = excluded.totp_last_step,
        updated_at = datetime('now')`,
-  ).run(auth.passwordHash, auth.passwordSalt, auth.sessionSecret);
+  ).run(
+    auth.passwordHash,
+    auth.passwordSalt,
+    auth.sessionSecret,
+    auth.totpSecret,
+    auth.totpEnabled ? 1 : 0,
+    auth.totpLastStep,
+  );
+}
+
+/* ------------------------------ passkeys ------------------------------- */
+
+export interface PasskeyRecord {
+  id: number;
+  credentialId: string;
+  /** Public key as a JSON JWK. */
+  publicKey: string;
+  algorithm: string;
+  counter: number;
+  label: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+interface PasskeyRow {
+  id: number;
+  credential_id: string;
+  public_key: string;
+  algorithm: string;
+  counter: number;
+  label: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+function toPasskey(row: PasskeyRow): PasskeyRecord {
+  return {
+    id: row.id,
+    credentialId: row.credential_id,
+    publicKey: row.public_key,
+    algorithm: row.algorithm,
+    counter: row.counter,
+    label: row.label,
+    createdAt: row.created_at,
+    lastUsedAt: row.last_used_at,
+  };
+}
+
+export function listPasskeys(db: DatabaseSync): PasskeyRecord[] {
+  const rows = db
+    .prepare(
+      `SELECT id, credential_id, public_key, algorithm, counter, label,
+              created_at, last_used_at
+       FROM passkeys ORDER BY id ASC`,
+    )
+    .all() as unknown as PasskeyRow[];
+  return rows.map(toPasskey);
+}
+
+export function getPasskeyByCredentialId(
+  db: DatabaseSync,
+  credentialId: string,
+): PasskeyRecord | undefined {
+  const row = db
+    .prepare(
+      `SELECT id, credential_id, public_key, algorithm, counter, label,
+              created_at, last_used_at
+       FROM passkeys WHERE credential_id = ?`,
+    )
+    .get(credentialId) as unknown as PasskeyRow | undefined;
+  return row === undefined ? undefined : toPasskey(row);
+}
+
+export function getPasskey(db: DatabaseSync, id: number): PasskeyRecord | undefined {
+  const row = db
+    .prepare(
+      `SELECT id, credential_id, public_key, algorithm, counter, label,
+              created_at, last_used_at
+       FROM passkeys WHERE id = ?`,
+    )
+    .get(id) as unknown as PasskeyRow | undefined;
+  return row === undefined ? undefined : toPasskey(row);
+}
+
+export function createPasskey(
+  db: DatabaseSync,
+  passkey: { credentialId: string; publicKey: string; algorithm: string; label: string },
+): number {
+  const result = db
+    .prepare(
+      `INSERT INTO passkeys (credential_id, public_key, algorithm, label)
+       VALUES (?, ?, ?, ?)`,
+    )
+    .run(passkey.credentialId, passkey.publicKey, passkey.algorithm, passkey.label);
+  return Number(result.lastInsertRowid);
+}
+
+export function deletePasskey(db: DatabaseSync, id: number): void {
+  db.prepare('DELETE FROM passkeys WHERE id = ?').run(id);
+}
+
+export function updatePasskeyUsage(db: DatabaseSync, id: number, counter: number): void {
+  db.prepare(
+    `UPDATE passkeys SET counter = ?, last_used_at = datetime('now') WHERE id = ?`,
+  ).run(counter, id);
+}
+
+export function clearPasskeys(db: DatabaseSync): void {
+  db.prepare('DELETE FROM passkeys').run();
+}
+
+/**
+ * Consume a WebAuthn challenge exactly once. Returns true when the challenge
+ * was fresh, false when it has already been used. Expired rows are pruned on
+ * each call, so the table stays bounded by the challenge TTL.
+ */
+export function consumeChallenge(db: DatabaseSync, challenge: string, ttlMs: number): boolean {
+  const now = Date.now();
+  db.prepare('DELETE FROM used_challenges WHERE expires_at <= ?').run(now);
+  const result = db
+    .prepare('INSERT OR IGNORE INTO used_challenges (challenge, expires_at) VALUES (?, ?)')
+    .run(challenge, now + ttlMs);
+  return Number(result.changes) === 1;
+}
+
+export function clearChallenges(db: DatabaseSync): void {
+  db.prepare('DELETE FROM used_challenges').run();
+}
+
+/**
+ * Atomically claim a TOTP time step: succeeds only when the stored
+ * `totp_last_step` is strictly lower, so a code cannot be accepted twice even
+ * across concurrent requests.
+ */
+export function claimTotpStep(db: DatabaseSync, step: number): boolean {
+  const result = db
+    .prepare('UPDATE auth SET totp_last_step = ? WHERE id = 1 AND totp_last_step < ?')
+    .run(step, step);
+  return Number(result.changes) === 1;
 }

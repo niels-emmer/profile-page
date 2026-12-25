@@ -62,7 +62,7 @@ All configuration is via environment variables (see `.env.example`).
 |---|---|---|
 | `PORT` | `3000` | Listen port |
 | `DATA_DIR` | `./data` (`/data` in Docker) | SQLite database, uploads, and site-verification files |
-| `ADMIN_PASSWORD` | *(unset)* | Optional: pin the admin password from the environment. When set it wins over a UI change on restart and signs out all sessions. Leave unset to manage the password from the UI. |
+| `ADMIN_PASSWORD` | *(unset)* | Optional: pin the admin password from the environment. When set it wins over a UI change on restart and signs out all sessions; enrolled TOTP/passkeys are preserved. Leave unset to manage the password from the UI. |
 | `PROXY_NETWORK` | `proxy-net` | External Docker network shared with your reverse proxy (compose only) |
 | `SESSION_SECRET` | *(generated)* | Cookie signing secret. Generated and persisted if unset. |
 | `SECURE_COOKIES` | `true` in production | Adds the `Secure` flag to session cookies. Set `false` only for plain-HTTP local development. |
@@ -75,13 +75,30 @@ table above). Forgot it? Reset from the container, then restart so the app picks
 it up (this also signs out every session):
 
 ```bash
+# Forgot your password? Resets it and clears TOTP + passkeys.
 docker exec -it profile-page node src/reset-password.ts
 docker compose restart profile-page
 # resets to "changeme" — log in and you will be asked to set a new one
 # or pick the new password directly:
 docker exec -it profile-page node src/reset-password.ts 'my-new-password'
 docker compose restart profile-page
+
+# Forgot your second factor? Clears TOTP + passkeys, keeps the password.
+docker exec -it profile-page node src/reset-mfa.ts
+docker compose restart profile-page
 ```
+
+Both commands rotate the session secret, signing out every session.
+
+### Second factors (TOTP and passkeys)
+
+Enable TOTP or add passkeys from the admin **Security** section. They are stored
+in `data/profile.db` (`auth.totp_*` columns and the `passkeys` table) and are
+**not** part of the content backup archive or seed files. Passkeys are bound to
+the WebAuthn RP ID/origin derived from `BASE_URL` (or the request host when
+unset) — set `BASE_URL` to your public HTTPS origin and keep the domain stable,
+because changing it invalidates enrolled passkeys. Passkey sign-in needs a
+browser/device with WebAuthn support over HTTPS (or `localhost`).
 
 ## Data and backups
 
@@ -89,7 +106,7 @@ Everything stateful lives in `DATA_DIR`:
 
 ```
 data/
-  profile.db        # SQLite database (profile, links, theme, auth)
+  profile.db        # SQLite database (profile, links, theme, auth, passkeys)
   uploads/          # avatar, background, and link icons
   root/             # site-verification files served at the site root (e.g. Google)
 ```
@@ -107,7 +124,8 @@ host and start the container.
 - **Restore backup** accepts such an archive, validates it fully, then replaces
   the profile, theme, identity, OpenPGP key, links, and uploaded images. Backups
   made before background images existed still restore: missing background fields
-  fall back to defaults.
+  fall back to defaults. Backups never contain the password, session secret,
+  TOTP secret, or passkeys — restore cannot change your login factors.
 
 Restore is destructive: it overwrites the current setup. Download a fresh backup
 before restoring an older one. The archive format and validation rules are in
@@ -129,10 +147,12 @@ docker compose up -d --build
 On startup the schema is created if missing. **Additive** schema changes are
 applied automatically: `openDatabase` checks `PRAGMA table_info` and runs
 `ALTER TABLE … ADD COLUMN … DEFAULT …` only when a column is absent (for example
-`links.description` for link "more info" text and `links.shortlink` for short
-links). The short-link partial unique index is created on boot as well. Existing
-rows keep working with the new columns empty, so an upgrade does not need a
-database reset. Back up `data/` before upgrading anyway.
+`links.description` for link "more info" text, `links.shortlink` for short
+links, and `auth.totp_secret` / `auth.totp_enabled` / `auth.totp_last_step` for
+second factors). The short-link partial unique index and the `passkeys` table
+are created on boot as well. Existing rows keep working with the new columns
+empty, so an upgrade does not need a database reset. Back up `data/` before
+upgrading anyway.
 
 Seeding is idempotent: once a profile exists, nothing is touched, so your edits
 (including deleting every link) survive restarts.

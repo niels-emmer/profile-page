@@ -9,7 +9,7 @@ threat model, the controls in place, and the risks that are knowingly accepted.
 | Asset | Exposure | Protection |
 |---|---|---|
 | Public profile content, discovery files, OpenPGP key | Internet | None needed — public by design |
-| Admin editor (`/admin`) | Internet | Password login + signed session cookie |
+| Admin editor (`/admin`) | Internet | Password login + optional TOTP and/or passkeys + signed session cookie |
 | SQLite database + uploads | Local disk only | Gitignored, never served except `/assets/uploads/*` |
 | Admin password / session secret | Environment / database | Never committed; `.env` gitignored |
 
@@ -32,11 +32,53 @@ network, with no published ports. It does not implement TLS itself.
   `/logout`. The token is a 32-byte random value in a non-`HttpOnly` cookie,
   echoed in a hidden form field and compared with `timingSafeEqual`.
   `SameSite=Lax` and `form-action 'self'` provide defence in depth.
+- **Second factors** — both are optional, enabled from the admin **Security**
+  section, and independent: the password alone is never sufficient once either
+  is enrolled. A passkey is a complete principal factor: with both enrolled,
+  passkey sign-in is passwordless and does not additionally require TOTP, while
+  password sign-in requires the TOTP code.
+  - **TOTP (authenticator app)** — RFC 6238, SHA-1, 6 digits, 30-second step,
+    ±1 step clock-drift window, hand-written on `node:crypto` (`src/totp.ts`).
+    Starting enrolment requires the current password; it generates a fresh
+    160-bit secret, shows the `otpauth://` URI as a QR (reusing `src/qr.ts`)
+    plus the manual key, and only enables after a valid code is confirmed (code
+    confirmation is rate-limited). Login becomes password → signed 5-minute
+    pending cookie → `/login/totp` code. The last accepted time step is stored,
+    so a captured code cannot be replayed. Disabling requires the current
+    password.
+  - **Passkeys (WebAuthn)** — hand-written verifier (`src/webauthn.ts`) using
+    only `node:crypto`: a bounded CBOR decoder, COSE→JWK for ES256/RS256/EdDSA,
+    and signature verification. Registration requires the current password,
+    user presence and user verification, a matching challenge/origin/RP ID
+    hash, and a valid public key; attestation conveyance is `none` and the
+    attestation statement is not validated. Login is passwordless with
+    discoverable credentials (`/login/passkey/options` →
+    `/login/passkey/verify`), requires user presence and user verification,
+    checks the RP ID hash, origin, challenge, and signature, and rejects a
+    non-zero sign counter that did not increase. Challenges are signed cookies
+    bound to the ceremony kind with a 5-minute expiry, and are additionally
+    consumed **once** server-side (a `used_challenges` row is written on the
+    first verification attempt), so a captured assertion cannot be replayed even
+    for synced passkeys that always report counter 0. Multiple named passkeys
+    are allowed; adding and removing one require the current password.
+  - **Sessions and recovery** — enrolling, removing, or disabling a factor
+    rotates the session secret (signing out every other session and re-issuing
+    the current one), exactly like a password change. There are no recovery
+    codes; lockout recovery is local command-line access:
+    `node src/reset-mfa.ts` clears both factors, `node src/reset-password.ts`
+    resets the password and clears both factors. Login rate limiting (5 / 15 min
+    per IP) applies across the password and second-factor steps; passkey
+    verification failures count against the same limiter, as do forwarded TOTP
+    codes. Current-password checks (password change, TOTP setup/disable,
+    passkey add/remove) use a 10 / 15 min limiter, and TOTP enrolment code
+    confirmation uses a 5 / 15 min limiter. Limiters are in-memory and reset on
+    process restart.
 
 ## Input handling
 
 - **SQL** — every query is parameterised (`?` placeholders). No string-built SQL.
-- **HTML** — all interpolated values pass through `escapeHtml`.
+- **HTML** — all user-controlled interpolated values pass through `escapeHtml`
+  (server-generated numeric IDs are emitted directly).
 - **CSS** — admin-supplied colour/gradient values pass through `sanitizeCss`,
   which strips everything outside `[a-zA-Z0-9#(),.%\s/-]`. Removing `<`, `>`,
   `;`, `:`, quotes, and braces blocks `</style>` breakout and declaration
@@ -78,6 +120,14 @@ network, with no published ports. It does not implement TLS itself.
 - **Path traversal** — `/assets/uploads/*` is guarded by an explicit check that
   decodes the path and rejects `..`, NUL, and backslashes, on top of the static
   handler's own guard.
+- **Passkeys / WebAuthn** — every browser-supplied field is base64url-validated
+  and bounded: CBOR is depth-, length-, and bounds-checked; only COSE EC2
+  P-256 (ES256), RSA (RS256), and Ed25519 (EdDSA) keys are accepted and the key
+  is checked with `createPublicKey`; registration and assertion verify the
+  ceremony type, challenge (against the signed challenge cookie), origin, RP ID
+  hash, user-presence and user-verification flags, signature, and sign counter.
+  Attestation statements are intentionally not validated (single-user app; the
+  credential public key is the trust anchor).
 - **OpenPGP key** — the pasted value must be a single ASCII-armored
   `PGP PUBLIC KEY BLOCK` with a valid CRC24 checksum and OpenPGP packet stream.
   Private-key armor and secret-key packets are rejected, packet and partial-chunk
@@ -143,6 +193,30 @@ These are known and deliberate for a single-user personal page:
   changes are made in the admin panel.
 - **No account lockout beyond the IP rate limit.** A distributed attacker with
   many source IPs is not throttled.
+- **TOTP secret is stored unencrypted in the database.** `auth.totp_secret` is a
+  base32 shared secret (an active secret, or a pending setup secret). It lives in
+  the same local SQLite file as the password hash and session secret, which is
+  never committed or served; anyone with read access to `data/` could generate
+  codes.
+- **Passkeys are bound to the configured domain and require JavaScript.** The
+  RP ID/origin comes from `BASE_URL` (or the request when unset). Changing the
+  domain invalidates enrolled passkeys (remove and re-enrol). Passkey sign-in
+  and enrolment use a small external script (`public/js/auth.js`); the password
+  and TOTP flows work without JavaScript.
+- **WebAuthn attestation is not validated.** Registration accepts any authenticator
+  that produces a valid credential key with user presence and verification; the
+  authenticator's model and provenance are not attested.
+- **No device-trust / "remember this computer" option.** Every login with TOTP
+  needs a fresh code; every login with a passkey needs the authenticator's user
+  verification. There are no one-time recovery codes — use the container CLI
+  (`reset-mfa.ts` / `reset-password.ts`) if a factor is lost.
+- **Pending-login cookie is stateless.** After a correct password with TOTP
+  enabled, a signed 5-minute pending cookie proves the first factor; a copied
+  cookie is useless without the TOTP code and is cleared on successful login.
+- **`ADMIN_PASSWORD` rotation preserves enrolled factors.** Changing the
+  environment password (or restarting with it) rotates the password and session
+  secret but does not clear TOTP or passkeys; use `reset-password.ts` /
+  `reset-mfa.ts` to clear factors.
 - **No audit log.** Single-user app; changes are not recorded.
 
 ## Reporting

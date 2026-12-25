@@ -23,8 +23,12 @@ SQLite schema, and the seed-file format.
 | `GET` | `/.well-known/openpgpkey/policy` | public | Web Key Directory policy file (zero length); `404` when no key is set |
 | `GET` | `/.well-known/openpgpkey/<domain>/hu/<hash>` | public | WKD advanced-method lookup (matched against the email domain) |
 | `GET` | `/.well-known/openpgpkey/<domain>/policy` | public | WKD advanced-method policy file |
-| `GET` | `/login` | public | Login form (sets the CSRF cookie) |
-| `POST` | `/login` | public | Verify password; sets the session cookie; `302 /admin` |
+| `GET` | `/login` | public | Login form (sets the CSRF cookie); includes the passkey button when a passkey is enrolled |
+| `POST` | `/login` | public | Verify password. With TOTP enabled, sets a signed 5-minute pending cookie and `302 /login/totp`; when only passkeys are enrolled, password-only is refused (`401`); otherwise sets the session cookie and `302 /admin` |
+| `GET` | `/login/totp` | pending cookie | TOTP second-step form; redirects to `/login` without a valid pending cookie |
+| `POST` | `/login/totp` | pending cookie + CSRF | Verify the 6-digit TOTP code (replay-protected); clears the pending cookie, sets the session cookie; `302 /admin` |
+| `POST` | `/login/passkey/options` | public + CSRF | WebAuthn assertion options (JSON) for discoverable passkey sign-in; sets a signed 5-minute challenge cookie |
+| `POST` | `/login/passkey/verify` | public + CSRF + challenge cookie | Consume the single-use challenge and verify the passkey assertion (origin, RP ID, UV, signature, counter); sets the session cookie; returns `{"ok":true,"redirect":"/admin"}` |
 | `POST` | `/logout` | public | Clears the session cookie; `302 /login` |
 | `GET` | `/admin` | session | Admin editor |
 | `GET` | `/admin/set-password` | session | Forced first-password form; only while the bootstrap password is in use, otherwise `302 /admin` |
@@ -47,6 +51,13 @@ SQLite schema, and the seed-file format.
 | `POST` | `/admin/links/:id/delete` | session + CSRF | Delete a link |
 | `POST` | `/admin/links/reorder` | session + CSRF | Persist order from a comma-separated `order` field |
 | `POST` | `/admin/password` | session + CSRF | Change the admin password (current + new + confirm; min 8 chars). Rotates the session secret, signing out other sessions, and re-issues the current session. Rate-limited (10 / 15 min per client IP). |
+| `POST` | `/admin/totp/begin` | session + CSRF | Verify current password, then generate and store a pending TOTP secret (shown as QR + manual key on `/admin`); `302 /admin?ok=1#security` |
+| `POST` | `/admin/totp/enable` | session + CSRF | Confirm a valid code for the pending secret (code attempts rate-limited); enables TOTP and rotates the session secret; `302 /admin?ok=1#security` |
+| `POST` | `/admin/totp/cancel` | session + CSRF | Discard a pending (not enabled) TOTP secret |
+| `POST` | `/admin/totp/disable` | session + CSRF | Disable TOTP (requires current password); clears the secret and rotates the session secret |
+| `POST` | `/admin/passkeys/options` | session + CSRF | Verify current password, then return WebAuthn registration options (JSON) with existing credentials excluded; sets a signed 5-minute challenge cookie |
+| `POST` | `/admin/passkeys` | session + CSRF + challenge cookie | Consume the single-use challenge, verify and store a passkey (`label`, `clientDataJSON`, `attestationObject`; the credential ID comes from attested authData); rotates the session secret; returns `{"ok":true,"redirect":"/admin?ok=1#security"}` |
+| `POST` | `/admin/passkeys/:id/delete` | session + CSRF | Remove a passkey (requires current password) and rotate the session secret |
 | `GET` | `/admin/backup` | session | Download a `.tar.gz` of the profile, theme, identity, OpenPGP key, links, and uploads |
 | `POST` | `/admin/restore` | session + CSRF | Validate and apply an uploaded `.tar.gz` backup |
 | `GET` | `/assets/*` | public | Bundled assets from `public/` |
@@ -196,8 +207,40 @@ key/value table.
 |---|---|---|
 | `password_hash` | TEXT | scrypt output, hex |
 | `password_salt` | TEXT | Random hex |
-| `session_secret` | TEXT | HMAC key for session tokens |
+| `session_secret` | TEXT | HMAC key for session and short-lived ceremony tokens |
+| `totp_secret` | TEXT | Base32 TOTP secret; empty when none/unset (a pending or active secret) |
+| `totp_enabled` | INTEGER | 0/1; enabled only after a valid code is confirmed |
+| `totp_last_step` | INTEGER | Last accepted TOTP time step for replay rejection (-1 when none) |
 | `updated_at` | TEXT | |
+
+The three `totp_*` columns are additive: `openDatabase` checks `PRAGMA
+table_info(auth)` and adds any missing column with a default, so older databases
+upgrade in place.
+
+### `passkeys`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | INTEGER PK | |
+| `credential_id` | TEXT UNIQUE | Base64url WebAuthn credential ID |
+| `public_key` | TEXT | Credential public key as a JSON JWK |
+| `algorithm` | TEXT | `ES256`, `RS256`, or `EdDSA` |
+| `counter` | INTEGER | Last accepted signature counter (0 for synced passkeys) |
+| `label` | TEXT | Owner-chosen name (max 64 chars) |
+| `created_at` | TEXT | `datetime('now')` |
+| `last_used_at` | TEXT NULL | Updated on successful sign-in |
+
+### `used_challenges`
+
+| Column | Type | Notes |
+|---|---|---|
+| `challenge` | TEXT PK | Consumed WebAuthn challenge value |
+| `expires_at` | INTEGER | Epoch milliseconds; expired rows are pruned on each verify |
+
+Both `passkeys` and `used_challenges` are created with `CREATE TABLE IF NOT
+EXISTS` on boot. Neither the `auth` row, `passkeys`, nor `used_challenges` is
+included in the content backup/seed — second-factor credentials never leave the
+database through the admin UI.
 
 ## Theme value format
 
@@ -323,6 +366,10 @@ form).
 seed.json          # the current profile, theme, identity, pgpKey, and links
 uploads/<file>     # every file in DATA_DIR/uploads/
 ```
+
+The archive contains content only — the password, session secret, TOTP secret,
+and passkeys are **not** included, so restoring a backup can never add or remove
+a second factor.
 
 `POST /admin/restore` accepts the same layout. Validation, in order:
 

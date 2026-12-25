@@ -18,6 +18,9 @@ One file per area:
 | File | Covers |
 |---|---|
 | `auth.test.ts` | hashing, session tokens, CSRF, rate limiter |
+| `totp.test.ts` | base32, RFC 6238 vectors, drift window, replay rejection, otpauth URI |
+| `webauthn.test.ts` | CBOR decoder, COSE→JWK, registration/assertion verification, ES256/RS256/EdDSA |
+| `mfa.test.ts` | TOTP enroll/login/disable/replay, passkey register/login/counter/remove, password-only refusal |
 | `colors.test.ts` | presets, `readableTextColor`, `shade`, gradients |
 | `upload.test.ts` | magic-byte detection, size caps, path handling |
 | `render.test.ts` | HTML output, escaping, theme/background composition |
@@ -30,6 +33,7 @@ One file per area:
 | `pgp.test.ts` | ASCII-armor/packet parsing, WKD hashes, private-key rejection |
 | `qr.test.ts` | QR encoder: reference matrices and a version 1–40 sweep |
 | `helpers.ts` | shared harness (not a test file) |
+| `webauthn-helpers.ts` | synthetic CBOR/passkey vectors for WebAuthn tests (not a test file) |
 
 ## Helpers (`tests/helpers.ts`)
 
@@ -44,6 +48,10 @@ One file per area:
 - **`makeTestPublicKey()` / `armorBlock()`** — build a minimal valid
   ASCII-armored OpenPGP public key (v4 Public-Key packet + User ID packet) for
   tests, and a block of raw packets with the RFC 4880 CRC24 checksum.
+- **`createPasskeyFixture(rpId, origin)`** (in `webauthn-helpers.ts`) — a
+  synthetic ES256 passkey that produces real WebAuthn registration and assertion
+  payloads (CBOR attestation object, client data, signed authenticator data) for
+  the route and verifier tests.
 
 Use `t.after(() => ctx.cleanup())` so the temp directory is always removed.
 
@@ -90,6 +98,10 @@ test('admin can set the default theme and enable the visitor switcher', async (t
 - **OpenPGP / WKD** — armor and packet validation, private-key and emailless-key
   rejection, WKD hash vectors, the direct/advanced/policy routes, and the
   discovery references.
+- **Second factors** — TOTP enrollment (QR/secret, code confirmation), login
+  second step, replay rejection, disable re-auth; passkey registration, passwordless
+  sign-in, counter regression, removal re-auth; password-only refusal once a
+  factor exists; session rotation on every factor change.
 
 ## Anti-patterns
 

@@ -393,3 +393,39 @@ with backup and seed (`pgpKey`). WKD hashes use
 `zbase32(SHA-1(ascii-lower(local-part)))` and the key is served unmodified; the
 spec's per-address User ID stripping is not performed because this is a
 single-owner key. No runtime dependency or schema migration is added.
+
+---
+
+## ADR-020: Second factors — hand-written TOTP and WebAuthn passkeys
+
+**Context.** A single password protects `/admin`. The owner wants optional
+multi-factor login — an authenticator-app OTP and, where available, passkeys —
+without adding runtime dependencies (ADR-001) or a build step (ADR-002).
+
+**Decision.** Keep both factors optional, independently manageable from the
+admin Security section, and entirely in-house on `node:crypto`:
+
+- **TOTP** (`src/totp.ts`): RFC 6238 SHA-1 / 6 digits / 30 s with ±1 step drift
+  and last-accepted-step replay rejection. Secret and replay state are additive
+  columns on `auth`; QR reuses the existing dependency-free encoder.
+- **Passkeys** (`src/webauthn.ts`): a minimal WebAuthn verifier — bounded CBOR
+  decoder, COSE→JWK for ES256/RS256/EdDSA, registration with attestation
+  conveyance `none` (statement not validated), passwordless assertion with user
+  verification. Credentials live in a new `passkeys` table. A small external
+  script (`public/js/auth.js`) drives `navigator.credentials`; challenge and
+  pending-login state are short-lived HMAC cookies.
+- **Login policy**: TOTP is a second step after the password; a passkey is a
+  discoverable passwordless sign-in alternative and a complete factor (it does
+  not additionally require TOTP when both are enrolled). Once any factor is
+  enrolled, password-only login is refused. Enrolling or removing a factor requires the
+  current password, WebAuthn challenges are single-use server-side, and
+  adding/removing/disabling a factor rotates the session secret. Credentials are
+  excluded from content backups/seeds. Lockout recovery is CLI-only
+  (`reset-mfa.ts` / `reset-password.ts`).
+
+**Consequences.** No dependency, no migration reset (additive columns + new
+table), and the login surface stays tiny. The hand-written crypto surface
+(CBOR/COSE/WebAuthn, TOTP) must be reviewed carefully and covered by tests; the
+TOTP secret lives unencrypted in the local database, attestation provenance is
+not validated, passkeys are bound to the configured domain and require JS, and
+there are no recovery codes.

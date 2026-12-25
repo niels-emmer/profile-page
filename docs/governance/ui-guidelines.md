@@ -108,6 +108,12 @@ Reuse these classes; do not invent new ones for the same job.
   the link editor next to Text and URL, with the site prefix in the label
   (`Short link (optional, example.com/)`) and the availability message in
   `.admin-field-hint`, so the editor keeps one save path ("Save link").
+- **Security factors are sub-sections of the Security card.** TOTP setup/disable
+  and passkey add/remove live in `.admin-subsection` panels using the existing
+  field/button/actions classes; the TOTP QR reuses the public `.qr-code-svg`
+  class and the manual key is a `<code>` styled with the `--secondary` token.
+  Passkey enrolment is progressive enhancement (needs JS/WebAuthn); the password
+  and TOTP forms work without JS.
 
 ## Public page
 

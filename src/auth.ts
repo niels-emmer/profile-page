@@ -55,6 +55,47 @@ export function verifySessionToken(secret: string, token: string, now: number = 
   return Number.isFinite(expiry) && expiry > now;
 }
 
+/* --------------------------- expiring tokens --------------------------- */
+
+/** Default lifetime for a pending-login or WebAuthn challenge token. */
+export const AUTH_TOKEN_TTL_MS = 5 * 60 * 1000;
+
+/**
+ * A short-lived HMAC token `kind.expiry.payload.signature`. Used for the
+ * password-verified pending-login cookie and WebAuthn challenge cookies, so
+ * both are stateless and tamper-evident.
+ */
+export function createAuthToken(
+  secret: string,
+  kind: string,
+  payload = '',
+  ttlMs: number = AUTH_TOKEN_TTL_MS,
+  now: number = Date.now(),
+): string {
+  const expiry = String(now + ttlMs);
+  const signature = sign(secret, `${kind}:${expiry}:${payload}`);
+  return `${kind}.${expiry}.${payload}.${signature}`;
+}
+
+/** Verify a token from `createAuthToken`; returns its payload or undefined. */
+export function verifyAuthToken(
+  secret: string,
+  token: string,
+  kind: string,
+  now: number = Date.now(),
+): string | undefined {
+  const parts = token.split('.');
+  if (parts.length !== 4) return undefined;
+  const [tokenKind, expiryRaw, payload, signature] = parts as [string, string, string, string];
+  if (tokenKind !== kind) return undefined;
+  const expected = sign(secret, `${tokenKind}:${expiryRaw}:${payload}`);
+  if (signature.length !== expected.length) return undefined;
+  if (!timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return undefined;
+  const expiry = Number.parseInt(expiryRaw, 10);
+  if (!Number.isFinite(expiry) || expiry <= now) return undefined;
+  return payload;
+}
+
 /* --------------------------------- CSRF -------------------------------- */
 
 export function generateCsrfToken(): string {
@@ -118,6 +159,7 @@ export function ensureAuth(db: DatabaseSync, config: Config): AuthRecord {
   const existing = getAuth(db);
   const sessionSecret =
     config.sessionSecret ?? existing?.sessionSecret ?? randomBytes(32).toString('hex');
+  const freshTotp = { totpSecret: '', totpEnabled: false, totpLastStep: -1 };
 
   if (config.adminPassword !== undefined) {
     const unchanged =
@@ -126,9 +168,11 @@ export function ensureAuth(db: DatabaseSync, config: Config): AuthRecord {
     if (!unchanged) {
       const salt = randomBytes(16).toString('hex');
       // Rotate the session secret so sessions issued under the old password
-      // are invalidated.
+      // are invalidated. Enrolled factors are preserved.
       const rotatedSecret = config.sessionSecret ?? randomBytes(32).toString('hex');
       saveAuth(db, {
+        ...freshTotp,
+        ...existing,
         passwordHash: hashPassword(config.adminPassword, salt),
         passwordSalt: salt,
         sessionSecret: rotatedSecret,
@@ -139,6 +183,7 @@ export function ensureAuth(db: DatabaseSync, config: Config): AuthRecord {
   } else if (existing === undefined) {
     const salt = randomBytes(16).toString('hex');
     saveAuth(db, {
+      ...freshTotp,
       passwordHash: hashPassword(DEFAULT_PASSWORD, salt),
       passwordSalt: salt,
       sessionSecret,
