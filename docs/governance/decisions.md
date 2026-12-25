@@ -429,3 +429,40 @@ table), and the login surface stays tiny. The hand-written crypto surface
 TOTP secret lives unencrypted in the local database, attestation provenance is
 not validated, passkeys are bound to the configured domain and require JS, and
 there are no recovery codes.
+
+---
+
+## ADR-021: Diagrams are generated Excalidraw files in `docs/diagrams/`
+
+**Context.** The README needs one picture that explains what the profile page
+emits to each audience (human visitors, link unfurlers, search crawlers, LLMs/AI
+agents, contact apps, mail/PGP clients). The picture must be reproducible,
+diffable, and safe to change later without a design tool — and it must not leak
+personal content, because the repository is public.
+
+**Decision.** Keep diagrams as **generated plain-JSON `.excalidraw` files** in
+`docs/diagrams/`, beside their generator in `docs/diagrams/src/` and a rendered
+`.svg` for GitHub markdown; the tooling is vendored once in
+`docs/diagrams/tools/` from the `excalidraw-diagrams` skill. For `signals.mjs`
+the layout is hand-placed with the vendored low-level helpers (the declarative
+`*.diagram.json` builder cannot do a 6-wide fan or mixed fonts), and the
+design options are locked in [../diagrams/README.md](../diagrams/README.md):
+
+- **landscape**, emitter above, six destinations in a horizontal row;
+- **elbowed bus** connectors (`elbowed: true`, `roundness: {type: 2}`,
+  `fixedPoint: [0.5, 1]` → `[0.5, 0]`, `gap: 4`) — a shared trunk/bus/drop, not
+  straight fan arrows;
+- **Helvetica** (normal) for titles, **Cascadia** (code) for technical details;
+- `PALETTE.blue` emitter + connectors, `PALETTE.green` audience boxes;
+- **generic wording only** — no domain or owner name in a repo artefact.
+
+Every element carries `customData.excalidrawGenerators` naming its source, so a
+generated file must never be edited in the browser. The gate is
+`validate.mjs` (0 errors) → `@excalidraw/cli check` (**0 issues**) →
+`render` → the rendered picture reviewed visually.
+
+**Consequences.** A diagram change is a generator edit, re-run, validate,
+re-render, and a README re-check of the alt text — no new runtime dependency, no
+build step. The README embeds `signals.svg` under **Features**. The vendored
+skill tools are copies (re-sync after a skill update); the `.excalidraw` JSON
+is committed so the picture stays editable in the Excalidraw app.
