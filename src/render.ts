@@ -1021,16 +1021,18 @@ function passkeySubsection(
     <h3 class="admin-subsection-title">Passkeys</h3>
     <p class="admin-subsection-description">Sign in with your device's passkey (Touch ID, Windows Hello, a security key) instead of a password. While a passkey is enrolled, the password alone cannot sign in; sign in with the passkey from the login page.</p>
     ${list}
-    <label class="admin-field">Passkey name
-      <input type="text" name="passkeyLabel" value="My device" maxlength="64" autocomplete="off">
-    </label>
-    <label class="admin-field">Current password
-      <input type="password" name="passkeyCurrentPassword" autocomplete="current-password">
-    </label>
-    <div class="admin-actions">
-      <button type="button" class="admin-button" data-passkey-register data-csrf="${escapeHtml(csrfToken)}">Add passkey</button>
+    <div class="admin-form">
+      <label class="admin-field">Passkey name
+        <input type="text" name="passkeyLabel" value="My device" maxlength="64" autocomplete="off">
+      </label>
+      <label class="admin-field">Current password
+        <input type="password" name="passkeyCurrentPassword" autocomplete="current-password">
+      </label>
+      <div class="admin-actions">
+        <button type="button" class="admin-button" data-passkey-register data-csrf="${escapeHtml(csrfToken)}">Add passkey</button>
+      </div>
+      <p class="admin-field-hint" data-passkey-status role="status"></p>
     </div>
-    <p class="admin-field-hint" data-passkey-status role="status"></p>
     <p class="admin-muted">Adding or removing a passkey signs out all other sessions. Passkey sign-in needs a browser and device that support WebAuthn (HTTPS or localhost).</p>
   </div>`;
 }

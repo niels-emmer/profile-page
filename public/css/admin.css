@@ -425,6 +425,10 @@ html {
   font-size: 0.8125rem;
 }
 
+.admin-form + .admin-muted {
+  margin-top: 1rem;
+}
+
 /* Inline hint/validation text under a field (e.g. short-link availability). */
 .admin-field-hint {
   color: hsl(var(--muted-foreground));
@@ -759,8 +763,10 @@ html {
   padding: 1rem;
 }
 
-.admin-subsection + .admin-subsection {
-  margin-top: 0.75rem;
+.admin-subsection + .admin-subsection,
+.admin-form + .admin-subsection,
+.admin-subsection + .admin-form {
+  margin-top: 1rem;
 }
 
 .admin-card .admin-subsection-title {
