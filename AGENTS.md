@@ -16,9 +16,9 @@ project's rulebook, grounded in the actual code and design decisions.
 | [docs/governance/workflow.md](docs/governance/workflow.md) | Commits, branches, PRs, releases. |
 | [docs/governance/decisions.md](docs/governance/decisions.md) | Locked decisions (ADRs). |
 
-Reference: [docs/API.md](docs/API.md) · [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) ·
-[SECURITY.md](SECURITY.md) · [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) ·
-[CONTRIBUTING.md](CONTRIBUTING.md)
+Reference: [docs/USAGE.md](docs/USAGE.md) · [docs/API.md](docs/API.md) ·
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) · [SECURITY.md](SECURITY.md) ·
+[docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## What this is
 
