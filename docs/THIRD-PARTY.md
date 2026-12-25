@@ -7,7 +7,7 @@ following third-party components.
 
 | Package | Version | License |
 |---|---|---|
-| [hono](https://github.com/honojs/hono) | 4.13.14 | MIT |
+| [hono](https://github.com/honojs/hono) | 5.0.4 | MIT |
 | [@hono/node-server](https://github.com/honojs/node-server) | 2.1.13 | MIT |
 
 ## Bundled assets

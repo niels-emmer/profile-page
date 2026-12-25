@@ -108,8 +108,14 @@ function readItem(state: CborState): CborValue {
     throw new WebAuthnError('Unsupported CBOR simple value');
   }
   if (major === 6) {
+    if (state.depth >= MAX_CBOR_DEPTH) throw new WebAuthnError('CBOR nesting too deep');
     readArgument(state, additional);
-    return readItem(state);
+    state.depth += 1;
+    try {
+      return readItem(state);
+    } finally {
+      state.depth -= 1;
+    }
   }
 
   const length = readArgument(state, additional);

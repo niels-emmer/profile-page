@@ -43,25 +43,6 @@ export function detectImageType(bytes: Uint8Array): ImageType | undefined {
   return undefined;
 }
 
-/** True when the payload looks like an SVG document. */
-export function isSvg(bytes: Uint8Array): boolean {
-  const head = Buffer.from(bytes.subarray(0, 1024)).toString('utf8');
-  return /<svg[\s>]/i.test(head);
-}
-
-/**
- * Strip active content from an SVG. SVGs are only ever rendered via `<img>`
- * (where scripts do not run) and the CSP blocks inline scripts, so this is
- * defence in depth for restored backups.
- */
-export function sanitizeSvg(svg: string): string {
-  return svg
-    .replace(/<script\b[\s\S]*?<\/script\s*>/gi, '')
-    .replace(/<script\b[^>]*\/>/gi, '')
-    .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|xlink:href)\s*=\s*(?:"|')?\s*javascript:[^"'>\s]*/gi, '');
-}
-
 export interface SavedImage {
   /** Public path under /assets/uploads. */
   path: string;

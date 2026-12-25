@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { deleteLink, ensureSeeded, getAuth, getEntity, getPgpKey, getProfile, getTheme, listLinks, openDatabase, savePgpKey } from '../src/db.ts';
-import { ensureAuth, isDefaultPassword, verifyPassword } from '../src/auth.ts';
+import { ensureAuth, verifyPassword } from '../src/auth.ts';
 import { loadConfig } from '../src/config.ts';
 import { createTar, readTar } from '../src/tar.ts';
 import { MAX_UPLOAD_BYTES } from '../src/upload.ts';
@@ -132,14 +132,43 @@ test('contact endpoints serve a vCard, JSON, and WebFinger', async (t) => {
   assert.equal(missing.status, 400);
 });
 
-test('a malformed x-forwarded-host falls back to the request host', async (t) => {
+test('forwarded-host headers cannot poison the base URL', async (t) => {
   const ctx = makeTestApp();
   t.after(() => ctx.cleanup());
-  const res = await ctx.app.request('/contact.json', {
-    headers: { 'x-forwarded-host': ' ' },
+
+  const spoofed = await ctx.app.request('/contact.json', {
+    headers: { 'x-forwarded-host': 'evil.example', 'x-forwarded-proto': 'https' },
   });
-  const data = JSON.parse(await res.text()) as { url: string };
+  const data = JSON.parse(await spoofed.text()) as { url: string };
   assert.ok(data.url.includes('localhost'), `unexpected url: ${data.url}`);
+  assert.ok(!data.url.includes('evil.example'));
+
+  const path = await ctx.app.request('/', { headers: { 'x-forwarded-proto': 'https' } });
+  assert.match(await path.text(), /rel="canonical" href="https:\/\/localhost\//);
+
+  const fixed = makeTestApp({ baseUrl: 'https://real.example' });
+  t.after(() => fixed.cleanup());
+  const other = await fixed.app.request('/contact.json', {
+    headers: { 'x-forwarded-host': 'evil.example' },
+  });
+  assert.match(
+    (JSON.parse(await other.text()) as { url: string }).url,
+    /^https:\/\/real\.example\//,
+  );
+});
+
+test('auth routes are never cached', async (t) => {
+  const ctx = makeTestApp();
+  t.after(() => ctx.cleanup());
+  const requests: Array<[string, string, RequestInit?]> = [
+    ['GET', '/login'],
+    ['GET', '/login/totp'],
+    ['POST', '/login/passkey/options', { method: 'POST', headers: FORM_HEADERS, body: 'csrf=x' }],
+  ];
+  for (const [method, path, init] of requests) {
+    const res = await ctx.app.request(path, init);
+    assert.equal(res.headers.get('cache-control'), 'no-store', `${method} ${path}`);
+  }
 });
 
 test('the homepage advertises the contact representations via Link headers', async (t) => {
@@ -741,6 +770,30 @@ test('logout clears the session', async (t) => {
   assert.equal(res.status, 302);
   assert.equal(res.headers.get('location'), '/login');
   assert.match(res.headers.getSetCookie().join(';'), /session=;/);
+
+  // Signing out rotates the signing secret, so the old token cannot be replayed.
+  const replayed = await ctx.app.request('/admin', { headers: { cookie: `session=${session}` } });
+  assert.equal(replayed.status, 302);
+  assert.equal(replayed.headers.get('location'), '/login');
+});
+
+test('an unauthenticated logout does not invalidate the admin session', async (t) => {
+  const ctx = makeTestApp();
+  t.after(() => ctx.cleanup());
+  const { csrf, session } = await login(ctx.app);
+
+  const page = await ctx.app.request('/login');
+  const visitorCsrf = cookiesFrom(page)['csrf'] ?? '';
+  const res = await ctx.app.request('/logout', {
+    method: 'POST',
+    headers: { cookie: `csrf=${visitorCsrf}`, ...FORM_HEADERS },
+    body: formBody({ csrf: visitorCsrf }),
+  });
+  assert.equal(res.status, 302);
+
+  const admin = await ctx.app.request('/admin', { headers: { cookie: `session=${session}` } });
+  assert.equal(admin.status, 200);
+  assert.ok(csrf.length > 0);
 });
 
 test('login rate limit trips after five failures for the same client', async (t) => {
@@ -769,6 +822,42 @@ test('login rate limit trips after five failures for the same client', async (t)
     body: formBody({ csrf, password: 'test-password' }),
   });
   assert.equal(blocked.status, 429);
+});
+
+test('concurrent login attempts cannot bypass the rate limit', async (t) => {
+  const ctx = makeTestApp();
+  t.after(() => ctx.cleanup());
+  const page = await ctx.app.request('/login');
+  const jar = cookiesFrom(page);
+  const csrf = jar['csrf'] ?? '';
+  const headers = {
+    cookie: cookieHeader(jar),
+    'x-forwarded-for': '203.0.113.8',
+    ...FORM_HEADERS,
+  };
+  const responses = await Promise.all(
+    Array.from({ length: 10 }, () =>
+      ctx.app.request('/login', {
+        method: 'POST',
+        headers,
+        body: formBody({ csrf, password: 'wrong' }),
+      }),
+    ),
+  );
+  const statuses = responses.map((response) => response.status);
+  assert.equal(statuses.filter((status) => status === 401).length, 5);
+  assert.equal(statuses.filter((status) => status === 429).length, 5);
+});
+
+test('a crafted multibyte session cookie is rejected without a 500', async (t) => {
+  const ctx = makeTestApp();
+  t.after(() => ctx.cleanup());
+  const signature = '%F0%9F%98%80'.repeat(32);
+  const res = await ctx.app.request('/admin', {
+    headers: { cookie: `session=9999999999999.${signature}` },
+  });
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get('location'), '/login');
 });
 
 test('uploaded asset paths reject traversal', async (t) => {
@@ -972,19 +1061,22 @@ test('password change rate limit trips after repeated wrong attempts', async (t)
   assert.ok(verifyPassword('test-password', record.passwordHash, record.passwordSalt));
 });
 
-test('first run without ADMIN_PASSWORD uses the changeme bootstrap password', async (t) => {
+test('first run without ADMIN_PASSWORD generates a random bootstrap password', async (t) => {
   const ctx = makeTestApp({ noEnvPassword: true });
   t.after(() => ctx.cleanup());
   const record = getAuth(ctx.db);
   assert.ok(record !== undefined);
-  assert.ok(verifyPassword('changeme', record.passwordHash, record.passwordSalt));
-  assert.ok(isDefaultPassword(record));
+  assert.equal(record.mustChangePassword, true);
+  const password = ctx.bootstrapPassword ?? '';
+  assert.ok(password.length >= 16, 'expected a random bootstrap password');
+  assert.ok(verifyPassword(password, record.passwordHash, record.passwordSalt));
+  assert.ok(!verifyPassword('changeme', record.passwordHash, record.passwordSalt));
 });
 
 test('login with the bootstrap password redirects /admin to set-password', async (t) => {
   const ctx = makeTestApp({ noEnvPassword: true });
   t.after(() => ctx.cleanup());
-  const { session } = await login(ctx.app, 'changeme');
+  const { session } = await login(ctx.app, ctx.bootstrapPassword ?? '');
   const admin = await ctx.app.request('/admin', { headers: { cookie: `session=${session}` } });
   assert.equal(admin.status, 302);
   assert.equal(admin.headers.get('location'), '/admin/set-password');
@@ -993,7 +1085,7 @@ test('login with the bootstrap password redirects /admin to set-password', async
 test('set-password flow forces a secure password before the admin is usable', async (t) => {
   const ctx = makeTestApp({ noEnvPassword: true });
   t.after(() => ctx.cleanup());
-  const { csrf, session } = await login(ctx.app, 'changeme');
+  const { csrf, session } = await login(ctx.app, ctx.bootstrapPassword ?? '');
 
   const page = await ctx.app.request('/admin/set-password', {
     headers: { cookie: `session=${session}` },
@@ -1026,7 +1118,8 @@ test('set-password flow forces a secure password before the admin is usable', as
   assert.equal(relogin.response.status, 302);
   const record = getAuth(ctx.db);
   assert.ok(record !== undefined);
-  assert.ok(!verifyPassword('changeme', record.passwordHash, record.passwordSalt));
+  assert.ok(!verifyPassword(ctx.bootstrapPassword ?? '', record.passwordHash, record.passwordSalt));
+  assert.equal(record.mustChangePassword, false);
 });
 
 test('set-password page redirects to /admin once the password is changed', async (t) => {
@@ -1052,6 +1145,65 @@ test('reset-password script resets the password and signs out sessions', async (
   assert.ok(record !== undefined);
   assert.ok(verifyPassword('reset-pass-123', record.passwordHash, record.passwordSalt));
   assert.ok(!verifyPassword('test-password', record.passwordHash, record.passwordSalt));
+});
+
+test('concurrent password-change attempts cannot bypass the limiter', async (t) => {
+  const ctx = makeTestApp();
+  t.after(() => ctx.cleanup());
+  const { csrf, session } = await login(ctx.app);
+  const headers = {
+    cookie: `session=${session}; csrf=${csrf}`,
+    'x-forwarded-for': '203.0.113.10',
+    ...FORM_HEADERS,
+  };
+  const responses = await Promise.all(
+    Array.from({ length: 20 }, () =>
+      ctx.app.request('/admin/password', {
+        method: 'POST',
+        headers,
+        body: formBody({
+          csrf,
+          currentPassword: 'wrong',
+          newPassword: 'new-password-123',
+          confirmPassword: 'new-password-123',
+        }),
+      }),
+    ),
+  );
+  const blocked = responses.filter((response) =>
+    (response.headers.get('location') ?? '').includes('Too%20many%20attempts'),
+  );
+  assert.equal(blocked.length, 10);
+});
+
+test('reset-password rejects the retired default password', async (t) => {
+  const ctx = makeTestApp();
+  t.after(() => ctx.cleanup());
+  const { execFileSync } = await import('node:child_process');
+  assert.throws(() =>
+    execFileSync('node', ['src/reset-password.ts', 'changeme'], {
+      env: { ...process.env, DATA_DIR: ctx.config.dataDir },
+      cwd: process.cwd(),
+      stdio: 'pipe',
+    }),
+  );
+});
+
+test('reset-password without an argument generates a password and forces a change', async (t) => {
+  const ctx = makeTestApp();
+  t.after(() => ctx.cleanup());
+  const { execFileSync } = await import('node:child_process');
+  const output = execFileSync('node', ['src/reset-password.ts'], {
+    env: { ...process.env, DATA_DIR: ctx.config.dataDir },
+    cwd: process.cwd(),
+    encoding: 'utf8',
+  });
+  const generated = /Generated admin password: (.+)/.exec(output)?.[1] ?? '';
+  assert.ok(generated.length >= 16, `unexpected output: ${output}`);
+  const record = getAuth(ctx.db);
+  assert.ok(record !== undefined);
+  assert.equal(record.mustChangePassword, true);
+  assert.ok(verifyPassword(generated, record.passwordHash, record.passwordSalt));
 });
 
 test('admin can upload an avatar and it is served', async (t) => {

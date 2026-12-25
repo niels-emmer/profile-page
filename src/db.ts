@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS auth (
   totp_secret   TEXT NOT NULL DEFAULT '',
   totp_enabled  INTEGER NOT NULL DEFAULT 0,
   totp_last_step INTEGER NOT NULL DEFAULT -1,
+  must_change   INTEGER NOT NULL DEFAULT 0,
   updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -121,6 +122,9 @@ function migrateSchema(db: DatabaseSync): void {
   }
   if (!authColumns.some((column) => column.name === 'totp_last_step')) {
     db.exec('ALTER TABLE auth ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT -1');
+  }
+  if (!authColumns.some((column) => column.name === 'must_change')) {
+    db.exec('ALTER TABLE auth ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0');
   }
 }
 
@@ -445,13 +449,15 @@ export interface AuthRecord {
   totpEnabled: boolean;
   /** Last accepted TOTP time step, for replay rejection (-1 when none). */
   totpLastStep: number;
+  /** True while the one-time bootstrap password is still in use. */
+  mustChangePassword: boolean;
 }
 
 export function getAuth(db: DatabaseSync): AuthRecord | undefined {
   const row = db
     .prepare(
       `SELECT password_hash, password_salt, session_secret,
-              totp_secret, totp_enabled, totp_last_step
+              totp_secret, totp_enabled, totp_last_step, must_change
        FROM auth WHERE id = 1`,
     )
     .get() as
@@ -462,6 +468,7 @@ export function getAuth(db: DatabaseSync): AuthRecord | undefined {
         totp_secret: string;
         totp_enabled: number;
         totp_last_step: number;
+        must_change: number;
       }
     | undefined;
   if (row === undefined) return undefined;
@@ -472,14 +479,15 @@ export function getAuth(db: DatabaseSync): AuthRecord | undefined {
     totpSecret: row.totp_secret,
     totpEnabled: row.totp_enabled === 1,
     totpLastStep: row.totp_last_step,
+    mustChangePassword: row.must_change === 1,
   };
 }
 
 export function saveAuth(db: DatabaseSync, auth: AuthRecord): void {
   db.prepare(
     `INSERT INTO auth (id, password_hash, password_salt, session_secret,
-                       totp_secret, totp_enabled, totp_last_step, updated_at)
-     VALUES (1, ?, ?, ?, ?, ?, ?, datetime('now'))
+                       totp_secret, totp_enabled, totp_last_step, must_change, updated_at)
+     VALUES (1, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
      ON CONFLICT(id) DO UPDATE SET
        password_hash = excluded.password_hash,
        password_salt = excluded.password_salt,
@@ -487,6 +495,7 @@ export function saveAuth(db: DatabaseSync, auth: AuthRecord): void {
        totp_secret = excluded.totp_secret,
        totp_enabled = excluded.totp_enabled,
        totp_last_step = excluded.totp_last_step,
+       must_change = excluded.must_change,
        updated_at = datetime('now')`,
   ).run(
     auth.passwordHash,
@@ -495,6 +504,7 @@ export function saveAuth(db: DatabaseSync, auth: AuthRecord): void {
     auth.totpSecret,
     auth.totpEnabled ? 1 : 0,
     auth.totpLastStep,
+    auth.mustChangePassword ? 1 : 0,
   );
 }
 

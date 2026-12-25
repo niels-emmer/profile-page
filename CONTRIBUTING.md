@@ -66,7 +66,8 @@ The full rulebook is in [docs/governance/](docs/governance/) — start with
 
 ## Pull requests
 
-Fill in the pull request template. CI runs typecheck and tests on every PR.
+Fill in the pull request template. CI runs `npm audit --omit=dev --audit-level=high`,
+typecheck, and tests on every PR.
 
 ## License
 

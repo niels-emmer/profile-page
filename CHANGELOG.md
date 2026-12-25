@@ -6,6 +6,40 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- **Random bootstrap password**: a fresh install without `ADMIN_PASSWORD` now
+  generates a random one-time password (printed once to the logs) instead of
+  starting on the well-known `changeme` password; `auth.must_change` forces a
+  change at `/admin/set-password`. An existing install still on `changeme` is
+  moved into the forced-change flow on the next boot.
+- **Forwarded-host poisoning fixed**: `X-Forwarded-Host` is no longer trusted;
+  `BASE_URL` is now required when `NODE_ENV=production` (the app refuses to
+  start without it). In development, unset falls back to the `Host` header plus
+  `X-Forwarded-Proto`. `X-Forwarded-For` entries must be valid IPs.
+- **Login DoS/rate-limit race fixed**: password checks now use async
+  `crypto.scrypt` and reserve the rate-limit attempt before hashing (login and
+  authenticated current-password routes), so concurrent requests cannot bypass
+  the limit or block the event loop. The limiter map is bounded and evicts
+  expired/oldest keys.
+- **Backup restore hardened**: upload filenames must be safe basenames whose
+  extension matches the magic-byte type; SVG and disguised files are rejected.
+  Caps lowered (48 MB decompressed, 2000 entries enforced during tar parsing,
+  1 MB seed, 16 MB per upload); the container memory limit is raised to 256 MB.
+- **Token/cookie robustness**: session and expiring-token signatures compare
+  byte lengths before `timingSafeEqual` (a crafted multibyte cookie returns
+  false instead of a 500). WebAuthn CBOR tag nesting is depth-limited.
+- **Hardening**: `isSafeAssetRef` uses a strict `/assets/` allow-list;
+  `sanitizeCss` allow-lists only local `/assets/` `url()`; logout rotates the
+  session secret when a valid session is present (unauthorised visitors cannot
+  sign the admin out); `/login/*` and `/admin/*` responses are
+  `Cache-Control: no-store`; `reset-password.ts` no longer echoes a supplied
+  password and rejects the retired default.
+- **CI / supply chain**: CI now runs `npm audit --omit=dev --audit-level=high`
+  and pins actions to commit SHAs; the Docker base image is digest-pinned and
+  `npm ci` runs with `--ignore-scripts`; `main` is branch-protected (PR +
+  required CI check) and CodeQL default code scanning is enabled.
+
 ### Fixed
 
 - **Admin Security section spacing**: the TOTP and Passkeys subsections and the

@@ -112,7 +112,8 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 All HTML is template literals in `render.ts`:
 
 - **Escape everything interpolated** with `escapeHtml` (handles `& < > " '`).
-- **Sanitise CSS** with `sanitizeCss` (`[a-zA-Z0-9#(),.%\s/-]`).
+- **Sanitise CSS** with `sanitizeCss` (`[a-zA-Z0-9#(),.%\s/-]`, and it removes
+  any `url()` that is not a local `/assets/` path).
 - **Build reusable snippets as small helpers** (`field`, `colorField`,
   `cardHeader`, `selectField`, `backgroundSection`) rather than repeating markup.
 - **Emit JSON via `JSON.stringify` then replace `<` with `\u003c`** so a value can

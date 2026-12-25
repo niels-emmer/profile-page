@@ -6,12 +6,24 @@ import { getEntity, getPgpKey, getProfile, getTheme, listLinks } from './db.ts';
 import { applySeed, parseSeed, validateSeed } from './seed-file.ts';
 import { createTar, readTar, type TarEntry } from './tar.ts';
 import type { Link, NewLink, SeedFile } from './types.ts';
-import { detectImageType, isSvg, sanitizeSvg } from './upload.ts';
+import { detectImageType } from './upload.ts';
 
 export const BACKUP_SEED_NAME = 'seed.json';
 export const BACKUP_UPLOADS_PREFIX = 'uploads/';
 export const MAX_ARCHIVE_BYTES = 50 * 1024 * 1024;
-export const MAX_EXTRACTED_BYTES = 100 * 1024 * 1024;
+/** Decompressed cap, kept below the container memory limit alongside overhead. */
+export const MAX_EXTRACTED_BYTES = 48 * 1024 * 1024;
+export const MAX_ARCHIVE_ENTRIES = 2000;
+export const MAX_SEED_BYTES = 1024 * 1024;
+export const MAX_UPLOAD_ENTRY_BYTES = 16 * 1024 * 1024;
+
+/** Upload entries restored from an archive are plain, dot-free basenames. */
+const UPLOAD_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const UPLOAD_EXTENSIONS: Record<string, readonly string[]> = {
+  jpg: ['jpg', 'jpeg'],
+  png: ['png'],
+  webp: ['webp'],
+};
 
 export class BackupError extends Error {}
 
@@ -72,9 +84,21 @@ function findSeedEntry(entries: TarEntry[]): TarEntry | undefined {
 }
 
 function sanitizeUpload(name: string, data: Buffer): Buffer {
-  if (detectImageType(data) !== undefined) return data;
-  if (isSvg(data)) return Buffer.from(sanitizeSvg(data.toString('utf8')), 'utf8');
-  throw new BackupError(`Unsupported file in archive: ${name}`);
+  if (data.length > MAX_UPLOAD_ENTRY_BYTES) {
+    throw new BackupError(`File in archive is too large: ${name}`);
+  }
+  if (!UPLOAD_NAME.test(name)) {
+    throw new BackupError(`Unsafe upload name: ${name}`);
+  }
+  const type = detectImageType(data);
+  if (type === undefined) {
+    throw new BackupError(`Unsupported file in archive: ${name}`);
+  }
+  const extension = name.includes('.') ? (name.split('.').pop() ?? '').toLowerCase() : '';
+  if (!(UPLOAD_EXTENSIONS[type] ?? []).includes(extension)) {
+    throw new BackupError(`Upload extension does not match its content: ${name}`);
+  }
+  return data;
 }
 
 /**
@@ -97,7 +121,7 @@ export function restoreBackup(db: DatabaseSync, uploadsDir: string, archive: Buf
 
   let entries: TarEntry[];
   try {
-    entries = readTar(tar);
+    entries = readTar(tar, MAX_ARCHIVE_ENTRIES);
   } catch (error) {
     throw new BackupError(error instanceof Error ? error.message : 'The archive is malformed.');
   }
@@ -106,6 +130,9 @@ export function restoreBackup(db: DatabaseSync, uploadsDir: string, archive: Buf
   const seedEntry = findSeedEntry(usable);
   if (seedEntry === undefined) {
     throw new BackupError(`The archive is missing ${BACKUP_SEED_NAME}.`);
+  }
+  if (seedEntry.data.length > MAX_SEED_BYTES) {
+    throw new BackupError('The archive seed is too large.');
   }
 
   let seed: SeedFile;

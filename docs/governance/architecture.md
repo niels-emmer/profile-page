@@ -35,12 +35,12 @@ on the external network named in `PROXY_NETWORK` (default `proxy-net`).
 src/
   server.ts     bootstrap: loadConfig → openDatabase → ensureSeeded → ensureAuth → createApp → serve
   app.ts        createApp(deps) factory — all routes, security headers, auth guard, static assets
-  config.ts     env parsing (PORT, DATA_DIR, ADMIN_PASSWORD, SESSION_SECRET, SECURE_COOKIES, BASE_URL)
+  config.ts     env parsing (PORT, DATA_DIR, ADMIN_PASSWORD, SESSION_SECRET, SECURE_COOKIES, BASE_URL required in production)
   db.ts         schema + queries (profile, links, settings, auth) + ensureSeeded
   defaults.ts   DEFAULT_PROFILE / DEFAULT_BACKGROUND / DEFAULT_THEME / DEFAULT_LINKS / DEFAULT_SEED
   types.ts      domain types: Profile, Link, NewLink, ThemeSettings, BackgroundSettings, ThemeMode, SeedFile
-  auth.ts       scrypt hashing, HMAC session tokens, expiring auth/challenge tokens, CSRF,
-                RateLimiter, ensureAuth, isDefaultPassword
+  auth.ts       scrypt hashing (sync + async), HMAC session tokens, expiring auth/challenge
+                tokens, CSRF, bounded RateLimiter, ensureAuth, generateBootstrapPassword
   totp.ts       RFC 6238 TOTP (base32, SHA-1, 6 digits, 30s, ±1 drift, replay rejection) + otpauth URI
   webauthn.ts   dependency-free WebAuthn: CBOR decoder, COSE→JWK (ES256/RS256/EdDSA),
                 registration/assertion verification (challenge, origin, RP ID, UV, counter)
@@ -52,13 +52,13 @@ src/
   markdown.ts   dependency-free markdown subset for link descriptions (no HTML, links, or images)
   qr.ts         dependency-free QR Code encoder (byte mode, level M) → module matrix + SVG path
   colors.ts     COLOR_SCHEMES presets, readableTextColor, shade, generateGradient
-  upload.ts     detectImageType (magic bytes), saveImage, deleteUpload, isSvg, sanitizeSvg
+  upload.ts     detectImageType (magic bytes), saveImage, deleteUpload
   pgp.ts        ASCII-armor + packet parsing, WKD hashes (zbase32/SHA-1)
   tar.ts        dependency-free ustar reader/writer
   backup.ts     buildBackup / restoreBackup
   seed-file.ts  parseSeed / validateSeed / applySeed
   seed.ts       CLI: `node src/seed.ts [seed.json]`
-  reset-password.ts CLI: `node src/reset-password.ts [new-password]` — resets the admin password (default `changeme`), clears TOTP + passkeys, and rotates the session secret
+  reset-password.ts CLI: `node src/reset-password.ts [new-password]` — resets the admin password (generates and prints one if omitted), clears TOTP + passkeys, and rotates the session secret
   reset-mfa.ts  CLI: `node src/reset-mfa.ts` — clears TOTP + passkeys (keeps the password) and rotates the session secret
 public/
   css/style.css      public page (reimplements the LinkStack/Skeleton look)
@@ -83,7 +83,9 @@ SECURITY.md          threat model and controls (repo root — GitHub only detect
 `createApp(deps)` returns a Hono app. Middleware runs in registration order:
 
 1. **Security headers** on `*` — CSP, `X-Content-Type-Options`, `X-Frame-Options`,
-   `Referrer-Policy`, `Permissions-Policy`, and HSTS when secure cookies are on.
+   `Referrer-Policy`, `Permissions-Policy`, HSTS when secure cookies are on, and
+   `Cache-Control: no-store` on `/login`, `/login/*`, `/admin`, `/admin/*`, and
+   `/logout`.
 2. **`authGuard`** on `/admin` and `/admin/*` — redirects to `/login` before any
    body is read.
 3. **Route handlers** — public pages, discovery files, OpenPGP/WKD, auth, admin,
@@ -102,14 +104,14 @@ can boot an app against a throwaway database.
 
 ## Data model
 
-Four tables (`src/db.ts`):
+Six tables (`src/db.ts`):
 
 | Table | Shape | Notes |
 |---|---|---|
 | `profile` | single row, `id = 1` | name, tagline, description, avatar_path |
 | `links` | one row per link | ordered by `position`; colours, an optional "more info" description, and an optional unique short-link slug per link |
 | `settings` | key/value | **all theme state** under `theme.*` keys |
-| `auth` | single row, `id = 1` | password hash + salt, session secret, TOTP secret/enabled/last-step |
+| `auth` | single row, `id = 1` | password hash + salt, session secret, TOTP secret/enabled/last-step, `must_change` |
 | `passkeys` | one row per passkey | credential id, public key JWK, algorithm, counter, label, timestamps |
 | `used_challenges` | transient | consumed WebAuthn challenges (single-use) with expiry |
 
@@ -161,14 +163,16 @@ passes through `escapeHtml`; every CSS value through `sanitizeCss`.
 
 ## Authentication and sessions
 
-- `ensureAuth` (in `auth.ts`, called at boot): a fresh install starts with the
-  bootstrap password `changeme` (no `ADMIN_PASSWORD` env var by default). If
-  `ADMIN_PASSWORD` is set it wins and re-hashes when it changes — a legacy
-  override, not the normal flow. Changing the password rotates the session
-  secret, invalidating sessions.
-- The first visit to `/admin` while the password is still `changeme` is
-  redirected to `/admin/set-password`, which forces a secure password before
-  anything else can be edited.
+- `ensureAuth` (in `auth.ts`, called at boot): a fresh install without
+  `ADMIN_PASSWORD` generates a random one-time bootstrap password, prints it once
+  to the logs, and sets `auth.must_change = 1`. If `ADMIN_PASSWORD` is set it
+  wins and re-hashes when it changes — a legacy override, not the normal flow.
+  An existing install still on the retired `changeme` hash is moved into the
+  forced-change flow on boot. Changing the password rotates the session secret,
+  invalidating sessions; signing out with a valid session rotates it too.
+- The first visit to `/admin` while `must_change` is set is redirected to
+  `/admin/set-password`, which forces a secure password before anything else can
+  be edited.
 - The admin can change the password from the **Security** section
   (`POST /admin/password`): it verifies the current password, requires 8+
   characters, rotates the session secret (signing out every other session), and
@@ -176,7 +180,8 @@ passes through `escapeHtml`; every CSS value through `sanitizeCss`.
   `ADMIN_PASSWORD` is set, the UI notes that the environment value wins on
   restart.
 - Forgot the password? `node src/reset-password.ts [new-password]` resets it
-  (default `changeme`) and rotates the session secret; in the container:
+  (generates and prints a password if omitted; an explicit argument is not
+  echoed) and rotates the session secret; in the container:
   `docker exec -it profile-page node src/reset-password.ts`.
 - **Second factors** are optional and managed in the Security section. **TOTP**
   (`src/totp.ts`) is enabled after confirming a code from the QR/manual key;
@@ -195,8 +200,9 @@ passes through `escapeHtml`; every CSS value through `sanitizeCss`.
 - Sessions are **stateless** HMAC-SHA256 tokens (`<expiry-ms>.<hmac>`), 7-day TTL,
   in an `HttpOnly`, `SameSite=Lax`, `Secure` (in production) cookie.
 - Every state-changing POST uses a **double-submit CSRF cookie**.
-- Login is **rate-limited** (5 / 15 min per client IP; the IP is the *last*
-  `X-Forwarded-For` entry), shared across the password and second-factor steps.
+- Login is **rate-limited** (5 / 15 min per client IP; the IP is the last valid
+  IP `X-Forwarded-For` entry), with the attempt reserved before password
+  verification; shared across the password and second-factor steps.
 - **Backups and seeds contain content only** — never the password, session
   secret, TOTP secret, or passkeys.
 
@@ -222,7 +228,8 @@ profile card on a `<canvas>` and uploads the PNG through the same
 `GET /admin/backup` streams a `.tar.gz` (`seed.json` + every file in `uploads/`)
 built by the dependency-free `src/tar.ts`. `POST /admin/restore` parses it in
 full, validates everything, then writes. Caps, traversal/symlink rejection, and
-SVG sanitisation are documented in [API.md](../API.md#backup-archive-format).
+upload type/extension validation (SVG rejected) are documented in
+[API.md](../API.md#backup-archive-format).
 
 ## Theme and background composition
 

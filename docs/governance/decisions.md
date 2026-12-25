@@ -42,8 +42,8 @@ source. In exchange, only *erasable* TypeScript syntax is allowed
 `CREATE TABLE IF NOT EXISTS` cannot add columns to an existing database.
 
 **Decision.** Use the built-in `node:sqlite` (WAL mode). Store **all theme state**
-in a `settings` key/value table under `theme.*` keys. Only `profile`, `links`, and
-`auth` are typed tables.
+in a `settings` key/value table under `theme.*` keys. Only `profile`, `links`,
+`auth`, `passkeys`, and `used_challenges` are typed tables.
 
 **Consequences.** Adding a theme setting needs no migration. Changing a *column*
 on `profile`/`links` is a breaking change requiring a documented reset path. No
@@ -107,8 +107,11 @@ cookie; double-submit CSRF on every state-changing POST; IP rate limiting on
 login.
 
 **Consequences.** No session table, no server-side session state. Changing the
-password rotates the session secret, invalidating old sessions. Accepted limits
-(scrypt defaults, no lockout) are recorded in [SECURITY.md](../../SECURITY.md).
+password rotates the session secret, invalidating old sessions; signing out with
+a valid session rotates it too. Request-path verification uses async scrypt, the
+login limiter reserves an attempt before hashing and is bounded in memory
+(ADR-022). Accepted limits (scrypt defaults, no lockout) are recorded in
+[SECURITY.md](../../SECURITY.md).
 
 ---
 
@@ -466,3 +469,35 @@ re-render, and a README re-check of the alt text — no new runtime dependency, 
 build step. The README embeds `signals.svg` under **Features**. The vendored
 skill tools are copies (re-sync after a skill update); the `.excalidraw` JSON
 is committed so the picture stays editable in the Excalidraw app.
+
+---
+
+## ADR-022: Security hardening after the public-exposure audit
+
+**Context.** The app is a publicly exposed single-user page behind a reverse
+proxy. An audit found headers trusted from the request (forwarded-host
+poisoning), a first-run well-known bootstrap password, a login rate-limit race
+with blocking `scryptSync`, backup/restore accepting archive-controlled
+extensions and SVG, a token signature length mismatch, unbounded CBOR tag
+recursion, and thin CI supply-chain controls.
+
+**Decision.** Require `BASE_URL` when `NODE_ENV=production` (the app refuses to
+start without it); never trust `X-Forwarded-Host`; use the last valid IP
+`X-Forwarded-For` entry. Generate a random one-time bootstrap password printed
+once to the logs and gate `/admin` on `auth.must_change`; detect a legacy
+`changeme` install on boot and reject it as `ADMIN_PASSWORD`. Use async
+`crypto.scrypt` on request paths, reserve login and password-check attempts
+before verification, and bound the limiter map. Backup restore requires a plain basename whose
+extension matches the magic-byte type, rejects SVG, and caps the archive at
+48 MB decompressed / 2000 entries / 1 MB seed / 16 MB per upload. Compare token
+signatures by byte length, depth-limit CBOR tags, allow-list local `/assets/`
+`url()` in `sanitizeCss`, set `no-store` on auth/admin routes, and rotate the
+session secret on logout for a valid session. CI adds `npm audit`, SHA-pins
+actions, digest-pins the base image with `--ignore-scripts`; `main` is
+branch-protected and CodeQL default scanning is enabled.
+
+**Consequences.** Production deployments must set `BASE_URL` (documented in
+`.env.example` and DEPLOYMENT). Concurrent login attempts cannot bypass the limit
+or stall the event loop. Backups made before ADR-022 that contain SVG uploads are
+no longer restorable (the app never generated SVG uploads itself). The container
+memory limit is 256 MB to leave headroom for scrypt threads and restore.

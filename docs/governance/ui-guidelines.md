@@ -170,7 +170,8 @@ Variables set per request in a `<style>` block emitted by `render.ts`:
   the theme menu uses `role="menu"` / `role="menuitemradio"` with `aria-checked`.
 - **State is announced** — `aria-expanded` on the switcher toggle; `.admin-ok`
   and `.admin-error` are plain text, not colour-only.
-- **Everything works without JS.** No behaviour depends on a script running.
+- **Everything works without JS** except passkey sign-in/enrolment (progressive
+  enhancement in `public/js/auth.js`).
 - **Contrast** — `readableTextColor` picks black or white text for a link colour
   by luminance; keep body text on token colours that already meet contrast.
 

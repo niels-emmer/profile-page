@@ -6,7 +6,8 @@
 - **Assertions:** `node:assert/strict` (`assert.equal`, `assert.match`,
   `assert.deepEqual`, `assert.throws`).
 - **Run:** `npm test` → `node --test tests/*.test.ts`.
-- **Also run:** `npm run typecheck`. CI runs both on every PR.
+- **Also run:** `npm run typecheck`. CI runs `npm audit --omit=dev --audit-level=high`,
+  typecheck, and tests on every PR.
 
 No mocking library, no test framework, no coverage tool as a dependency. The suite
 is fast enough (a couple of seconds) that it runs on every change.
@@ -17,18 +18,19 @@ One file per area:
 
 | File | Covers |
 |---|---|
-| `auth.test.ts` | hashing, session tokens, CSRF, rate limiter |
+| `config.test.ts` | env validation (`BASE_URL` in production, retired password rejection) |
+| `auth.test.ts` | hashing (sync + async), bootstrap password/legacy migration, session/auth tokens, CSRF, bounded rate limiter |
 | `totp.test.ts` | base32, RFC 6238 vectors, drift window, replay rejection, otpauth URI |
-| `webauthn.test.ts` | CBOR decoder, COSE→JWK, registration/assertion verification, ES256/RS256/EdDSA |
+| `webauthn.test.ts` | CBOR decoder (incl. tag-depth limit), COSE→JWK, registration/assertion verification, ES256/RS256/EdDSA |
 | `mfa.test.ts` | TOTP enroll/login/disable/replay, passkey register/login/counter/remove, password-only refusal |
 | `colors.test.ts` | presets, `readableTextColor`, `shade`, gradients |
 | `upload.test.ts` | magic-byte detection, size caps, path handling |
 | `render.test.ts` | HTML output, escaping, theme/background composition |
 | `markdown.test.ts` | the safe markdown subset: formatting, escaping, hostile input |
-| `routes.test.ts` | every HTTP route via `app.request(...)` |
+| `routes.test.ts` | every HTTP route via `app.request(...)`, auth/CSRF, forwarded-host, limiter reservation, no-store, logout rotation |
 | `seed.test.ts` | seed parsing, validation, application |
 | `tar.test.ts` | ustar round-trip, traversal rejection |
-| `backup.test.ts` | backup/restore round-trips and rejection paths |
+| `backup.test.ts` | backup/restore round-trips and rejection paths (SVG, extension/type mismatch, caps) |
 | `contact.test.ts` | vCard, contact JSON, WebFinger |
 | `pgp.test.ts` | ASCII-armor/packet parsing, WKD hashes, private-key rejection |
 | `qr.test.ts` | QR encoder: reference matrices and a version 1–40 sweep |
@@ -39,8 +41,9 @@ One file per area:
 
 - **`makeTestApp(options?)`** — boots an isolated app on a **throwaway temp
   directory**: fresh `openDatabase`, optional seeding, `ensureAuth`, then
-  `createApp` with `publicDir` pointed at the real `public/`. Returns
-  `{ app, config, db, cleanup }`.
+  `createApp` with `publicDir` pointed at the real `public/`. Options include
+  `password`, `secureCookies`, `noEnvPassword`, `baseUrl`, and `seed`. Returns
+  `{ app, config, db, bootstrapPassword?, cleanup }`.
 - **`login(app, password?)`** — fetches `/login` for the CSRF cookie, posts the
   password, returns `{ csrf, session, response }`.
 - **`formBody(fields)`** / **`FORM_HEADERS`** — build urlencoded POST bodies.

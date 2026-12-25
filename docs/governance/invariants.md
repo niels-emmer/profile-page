@@ -85,8 +85,8 @@ review. `data/.gitkeep` keeps the directory present in git.
 
 ## 6. Secrets come from the environment
 
-`ADMIN_PASSWORD`, `SESSION_SECRET`, and everything else are read from env vars.
-No secret is ever inlined in code, docs, or a prompt.
+`ADMIN_PASSWORD` (an optional override), `SESSION_SECRET`, and everything else
+are read from env vars. No secret is ever inlined in code, docs, or a prompt.
 
 **Why.** Inlined secrets leak into git history and container layers.
 
@@ -191,7 +191,8 @@ No-JS uploads are stored as-is (still validated and capped).
 
 ## 13. `npm run typecheck` and `npm test` must pass
 
-CI runs both on every pull request. A change that cannot pass both is not done.
+CI runs `npm audit --omit=dev --audit-level=high`, `npm run typecheck`, and
+`npm test` on every pull request. A change that cannot pass them is not done.
 
 **Why.** The test suite is the regression net; the type checker is the first
 line of defence. "Looks right" is not "runs right".

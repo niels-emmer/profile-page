@@ -29,10 +29,10 @@ SQLite schema, and the seed-file format.
 | `POST` | `/login/totp` | pending cookie + CSRF | Verify the 6-digit TOTP code (replay-protected); clears the pending cookie, sets the session cookie; `302 /admin` |
 | `POST` | `/login/passkey/options` | public + CSRF | WebAuthn assertion options (JSON) for discoverable passkey sign-in; sets a signed 5-minute challenge cookie |
 | `POST` | `/login/passkey/verify` | public + CSRF + challenge cookie | Consume the single-use challenge and verify the passkey assertion (origin, RP ID, UV, signature, counter); sets the session cookie; returns `{"ok":true,"redirect":"/admin"}` |
-| `POST` | `/logout` | public | Clears the session cookie; `302 /login` |
+| `POST` | `/logout` | public + CSRF | Clears the session cookie and, when a valid session was present, rotates the session secret; `302 /login` |
 | `GET` | `/admin` | session | Admin editor |
-| `GET` | `/admin/set-password` | session | Forced first-password form; only while the bootstrap password is in use, otherwise `302 /admin` |
-| `POST` | `/admin/set-password` | session + CSRF | Set the first password (new + confirm; min 8 chars) while the bootstrap password is active. Rotates the session secret and re-issues the current session. |
+| `GET` | `/admin/set-password` | session | Forced first-password form; only while the bootstrap password must be changed, otherwise `302 /admin` |
+| `POST` | `/admin/set-password` | session + CSRF | Set the first password (new + confirm; min 8 chars) while the bootstrap password must be changed. Rotates the session secret and re-issues the current session. |
 | `GET` | `/admin/shortlink/check` | session | Live short-link availability check (`slug`, optional `id`); returns JSON |
 | `POST` | `/admin/profile` | session + CSRF | Save the profile (name, tagline, description) |
 | `POST` | `/admin/identity` | session + CSRF | Save the identity facts (alternate name, job title, works for, alumni of, knows about, public email/phone) |
@@ -63,8 +63,11 @@ SQLite schema, and the seed-file format.
 | `GET` | `/assets/*` | public | Bundled assets from `public/` |
 | `GET` | `/assets/uploads/*` | public | Uploaded files from `DATA_DIR/uploads/` |
 
-Unauthenticated requests to `/admin*` receive `302 /login`. Admin POSTs without a
-valid CSRF token receive `403`. Invalid input redirects back to `/admin?error=...`.
+Unauthenticated requests to `/admin*` receive `302 /login`. While
+`auth.must_change` is set, authenticated `/admin*` requests other than
+`/admin/set-password` and `/admin/password` redirect to `/admin/set-password`.
+Admin POSTs without a valid CSRF token receive `403`. Invalid input redirects
+back to `/admin?error=...`.
 
 Every state-changing POST is size-capped before its body is read: text forms at
 64 KB, `/admin/pgp` at 512 KB, `/login` at 16 KB, image uploads at 6 MB,
@@ -211,11 +214,12 @@ key/value table.
 | `totp_secret` | TEXT | Base32 TOTP secret; empty when none/unset (a pending or active secret) |
 | `totp_enabled` | INTEGER | 0/1; enabled only after a valid code is confirmed |
 | `totp_last_step` | INTEGER | Last accepted TOTP time step for replay rejection (-1 when none) |
+| `must_change` | INTEGER | 0/1; forces a password change at `/admin/set-password` |
 | `updated_at` | TEXT | |
 
-The three `totp_*` columns are additive: `openDatabase` checks `PRAGMA
-table_info(auth)` and adds any missing column with a default, so older databases
-upgrade in place.
+The `totp_*` and `must_change` columns are additive: `openDatabase` checks
+`PRAGMA table_info(auth)` and adds any missing column with a default, so older
+databases upgrade in place.
 
 ### `passkeys`
 
@@ -373,15 +377,16 @@ a second factor.
 
 `POST /admin/restore` accepts the same layout. Validation, in order:
 
-1. Size cap: 50 MB compressed, 100 MB decompressed.
+1. Size caps: 50 MB compressed, 48 MB decompressed, 2000 entries, 1 MB seed,
+   and 16 MB per upload.
 2. Valid gzip, then a valid tar. Entry names must be relative, with no `..` or
    backslashes; symlinks and device nodes are rejected.
 3. A `seed.json` at the archive root (or, for hand-made archives, a single
    root-level `*.json` file). The seed is parsed and validated with the same URL,
    asset-path, and OpenPGP-key rules as the admin routes.
-4. Every `uploads/*` entry must be a JPEG, PNG, or WebP (by magic bytes) or an
-   SVG. SVGs are stripped of `<script>` elements, `on*` handlers, and
-   `javascript:` URLs.
+4. Every `uploads/*` entry must have a plain, dot-free basename and be a JPEG,
+   PNG, or WebP by magic bytes, and the filename's extension must match the
+   detected type. SVG and disguised files are rejected.
 5. macOS AppleDouble (`._*`) and `.DS_Store` entries are ignored.
 
 Nothing is written until all entries pass. New files are written first, then any

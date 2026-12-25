@@ -2,6 +2,7 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -17,10 +18,9 @@ import {
   createSessionToken,
   csrfMatches,
   generateCsrfToken,
-  hashPassword,
-  isDefaultPassword,
+  hashPasswordAsync,
   verifyAuthToken,
-  verifyPassword,
+  verifyPasswordAsync,
   verifySessionToken,
 } from './auth.ts';
 import { BackupError, MAX_ARCHIVE_BYTES, buildBackup, restoreBackup } from './backup.ts';
@@ -124,9 +124,6 @@ const CSP = [
   "object-src 'none'",
 ].join('; ');
 
-/** A plausible hostname (optionally with a port); used to vet forwarded hosts. */
-const HOST_PATTERN = /^[a-z0-9.-]+(:\d+)?$/i;
-
 /**
  * A safe root-level file the owner may drop in `DATA_DIR/root/` (e.g. a Google
  * site-verification HTML file). No slashes or leading dots, so it cannot escape
@@ -175,8 +172,16 @@ export function createApp(deps: AppDeps): Hono {
     c.header('X-Frame-Options', 'DENY');
     c.header('Referrer-Policy', 'no-referrer');
     c.header('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
-    // Admin and login pages embed the CSRF token; never let a cache serve them.
-    if (c.req.path === '/login' || c.req.path.startsWith('/admin')) {
+    // Admin and login flows embed the CSRF token or challenge data; never let a
+    // cache serve them.
+    const path = c.req.path;
+    if (
+      path === '/login' ||
+      path.startsWith('/login/') ||
+      path === '/admin' ||
+      path.startsWith('/admin/') ||
+      path === '/logout'
+    ) {
       c.header('Cache-Control', 'no-store');
     }
     if (config.secureCookies) {
@@ -215,14 +220,17 @@ export function createApp(deps: AppDeps): Hono {
   function clientIp(c: Context): string {
     const forwarded = c.req.header('x-forwarded-for');
     if (forwarded !== undefined && forwarded.length > 0) {
-      // The trusted reverse proxy appends the real client address, so the last
-      // entry is the one we can trust; earlier entries are client-controlled.
+      // The trusted reverse proxy sets (or appends) the real client address
+      // last, so the last valid IP entry is the one we can trust; earlier
+      // entries are client-controlled. Non-IP values are ignored.
       const parts = forwarded
         .split(',')
         .map((part) => part.trim())
         .filter((part) => part.length > 0);
-      const last = parts[parts.length - 1];
-      if (last !== undefined) return last;
+      for (let index = parts.length - 1; index >= 0; index -= 1) {
+        const candidate = parts[index];
+        if (candidate !== undefined && isIP(candidate) !== 0) return candidate;
+      }
     }
     try {
       return getConnInfo(c).remote.address ?? 'unknown';
@@ -231,25 +239,24 @@ export function createApp(deps: AppDeps): Hono {
     }
   }
 
-  /** Absolute base URL for meta tags, honouring the proxy's forwarded headers. */
+  /**
+   * Absolute base URL for meta tags and discovery files.
+   *
+   * `BASE_URL` is authoritative. Without it we use the request's own Host header
+   * (set by the trusted reverse proxy) and the proxy-supplied scheme, but never
+   * `X-Forwarded-Host`: that header is client-controlled on proxies that pass it
+   * through, so trusting it lets an attacker poison canonical/OG/JSON-LD URLs,
+   * short links, and the WebAuthn RP ID/origin.
+   */
   function requestBaseUrl(c: Context): string {
     if (config.baseUrl !== undefined) return config.baseUrl.replace(/\/+$/, '');
     const url = new URL(c.req.url);
-    const forwardedProto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim();
-    const forwardedHost = c.req.header('x-forwarded-host')?.split(',')[0]?.trim();
+    const forwardedProto = c.req.header('x-forwarded-proto')?.split(',').pop()?.trim();
     const scheme =
       forwardedProto === 'https' || forwardedProto === 'http'
         ? forwardedProto
         : url.protocol.replace(':', '');
-    // Only trust a forwarded host that looks like a hostname; anything else
-    // (empty, CRLF, spaces) falls back to the request's own host. This blocks
-    // host-header poisoning of the absolute URLs we emit. Set BASE_URL in
-    // production to bypass forwarded headers entirely.
-    const host =
-      forwardedHost !== undefined && HOST_PATTERN.test(forwardedHost)
-        ? forwardedHost
-        : url.host;
-    return `${scheme}://${host}`;
+    return `${scheme}://${url.host}`;
   }
 
   function ensureCsrf(c: Context): string {
@@ -323,13 +330,18 @@ export function createApp(deps: AppDeps): Hono {
     });
   }
 
+  /** Rotate the session secret, invalidating every issued session token. */
+  function invalidateSessions(): void {
+    auth.sessionSecret = randomBytes(32).toString('hex');
+    saveAuth(db, auth);
+  }
+
   /**
    * Rotate the session secret (signing out every other session) and re-issue
    * the current one. Persists the whole in-memory auth record.
    */
   function rotateSession(c: Context): void {
-    auth.sessionSecret = randomBytes(32).toString('hex');
-    saveAuth(db, auth);
+    invalidateSessions();
     issueSession(c);
   }
 
@@ -338,7 +350,7 @@ export function createApp(deps: AppDeps): Hono {
     if (!isAuthenticated(c)) return c.redirect('/login');
     // First login with the bootstrap password: force a password change before
     // anything else. The password routes themselves stay reachable.
-    if (isDefaultPassword(auth)) {
+    if (auth.mustChangePassword) {
       const path = c.req.path;
       if (path !== '/admin/set-password' && path !== '/admin/password') {
         return c.redirect('/admin/set-password');
@@ -353,13 +365,14 @@ export function createApp(deps: AppDeps): Hono {
    * Persist a new password, rotate the session secret (signing out every other
    * session), and re-issue the current session so the user stays logged in.
    */
-  function applyPasswordChange(c: Context, next: string): void {
+  async function applyPasswordChange(c: Context, next: string): Promise<void> {
     const salt = randomBytes(16).toString('hex');
-    const hash = hashPassword(next, salt);
+    const hash = await hashPasswordAsync(next, salt);
     // The in-memory record is what the session guard and login check; keep it
     // in sync so the change takes effect immediately. Enrolled factors stay.
     auth.passwordHash = hash;
     auth.passwordSalt = salt;
+    auth.mustChangePassword = false;
     rotateSession(c);
   }
 
@@ -543,19 +556,24 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   app.post('/login', bodyLimit({ maxSize: LOGIN_BODY_LIMIT }), async (c) => {
-    const ip = clientIp(c);
-    if (loginLimiter.isBlocked(ip)) {
-      return c.html(renderLogin(c, 'Too many attempts. Try again later.'), 429);
-    }
     const body = await c.req.parseBody();
     if (!csrfOk(c, formField(body, 'csrf'))) {
       return c.html(renderLogin(c, 'Invalid request. Try again.'), 403);
     }
+    const ip = clientIp(c);
+    if (loginLimiter.isBlocked(ip)) {
+      return c.html(renderLogin(c, 'Too many attempts. Try again later.'), 429);
+    }
+    // Reserve the attempt before the expensive password check, so concurrent
+    // requests cannot all slip past the limiter while the first one is hashing.
+    loginLimiter.record(ip);
     const password = formField(body, 'password');
-    if (!verifyPassword(password, auth.passwordHash, auth.passwordSalt)) {
-      loginLimiter.record(ip);
+    if (!(await verifyPasswordAsync(password, auth.passwordHash, auth.passwordSalt))) {
       return c.html(renderLogin(c, 'Incorrect password.'), 401);
     }
+    // The password was correct: start the second-factor step with a fresh
+    // attempt budget rather than counting the password attempt against it.
+    loginLimiter.reset(ip);
     if (auth.totpEnabled) {
       // Password is only the first factor; hold the pending state in a
       // short-lived signed cookie until the TOTP code is verified.
@@ -590,12 +608,13 @@ export function createApp(deps: AppDeps): Hono {
       'pending',
     );
     if (pending === undefined || !auth.totpEnabled) return c.redirect('/login');
+    const body = await c.req.parseBody();
+    if (!csrfOk(c, formField(body, 'csrf'))) return c.text('Invalid CSRF token', 403);
     const ip = clientIp(c);
     if (loginLimiter.isBlocked(ip)) {
       return c.html(renderTotpPage(ensureCsrf(c), 'Too many attempts. Try again later.'), 429);
     }
-    const body = await c.req.parseBody();
-    if (!csrfOk(c, formField(body, 'csrf'))) return c.text('Invalid CSRF token', 403);
+    loginLimiter.record(ip);
     const result = verifyTotp(
       auth.totpSecret,
       formField(body, 'code'),
@@ -603,7 +622,6 @@ export function createApp(deps: AppDeps): Hono {
       auth.totpLastStep,
     );
     if (!result.ok || !claimTotpStep(db, result.step)) {
-      loginLimiter.record(ip);
       return c.html(renderTotpPage(ensureCsrf(c), 'Invalid code. Try again.'), 401);
     }
     auth.totpLastStep = result.step;
@@ -688,6 +706,11 @@ export function createApp(deps: AppDeps): Hono {
   app.post('/logout', formLimit, async (c) => {
     const body = await c.req.parseBody();
     if (!csrfOk(c, formField(body, 'csrf'))) return c.text('Invalid CSRF token', 403);
+    // Rotate the signing secret so the token from this session is rejected if
+    // replayed, not just forgotten by the browser. Only when there was a valid
+    // session: /logout is unauthenticated, so rotating unconditionally would
+    // let any visitor with a CSRF cookie sign the admin out.
+    if (isAuthenticated(c)) invalidateSessions();
     setCookie(c, SESSION_COOKIE, '', {
       path: '/',
       httpOnly: true,
@@ -706,13 +729,14 @@ export function createApp(deps: AppDeps): Hono {
     if (passwordLimiter.isBlocked(ip)) {
       return c.redirect('/admin?error=' + encodeURIComponent('Too many attempts. Try again later.'));
     }
+    // Reserve before the async check so concurrent guesses cannot bypass the limit.
+    passwordLimiter.record(ip);
 
     const current = formField(body, 'currentPassword');
     const next = formField(body, 'newPassword');
     const confirm = formField(body, 'confirmPassword');
 
-    if (!verifyPassword(current, auth.passwordHash, auth.passwordSalt)) {
-      passwordLimiter.record(ip);
+    if (!(await verifyPasswordAsync(current, auth.passwordHash, auth.passwordSalt))) {
       return c.redirect('/admin?error=' + encodeURIComponent('Current password is incorrect'));
     }
     if (next.trim().length < 8) {
@@ -722,14 +746,14 @@ export function createApp(deps: AppDeps): Hono {
       return c.redirect('/admin?error=' + encodeURIComponent('New passwords do not match'));
     }
 
-    applyPasswordChange(c, next);
+    await applyPasswordChange(c, next);
     passwordLimiter.reset(ip);
     return c.redirect('/admin?ok=1');
   });
 
   app.get('/admin/set-password', (c) => {
     // Once the password is changed, this page is no longer needed.
-    if (!isDefaultPassword(auth)) return c.redirect('/admin');
+    if (!auth.mustChangePassword) return c.redirect('/admin');
     const error = c.req.query('error');
     return c.html(renderSetPasswordPage(ensureCsrf(c), error));
   });
@@ -738,7 +762,7 @@ export function createApp(deps: AppDeps): Hono {
     const body = await c.req.parseBody();
     if (!csrfOk(c, formField(body, 'csrf'))) return c.text('Invalid CSRF token', 403);
     // Only reachable while the bootstrap password is still in use.
-    if (!isDefaultPassword(auth)) return c.redirect('/admin');
+    if (!auth.mustChangePassword) return c.redirect('/admin');
 
     const next = formField(body, 'newPassword');
     const confirm = formField(body, 'confirmPassword');
@@ -753,7 +777,7 @@ export function createApp(deps: AppDeps): Hono {
       );
     }
 
-    applyPasswordChange(c, next);
+    await applyPasswordChange(c, next);
     return c.redirect('/admin?ok=1');
   });
 
@@ -769,8 +793,8 @@ export function createApp(deps: AppDeps): Hono {
     if (passwordLimiter.isBlocked(ip)) {
       return c.redirect('/admin?error=' + encodeURIComponent('Too many attempts. Try again later.'));
     }
-    if (!verifyPassword(formField(body, 'currentPassword'), auth.passwordHash, auth.passwordSalt)) {
-      passwordLimiter.record(ip);
+    passwordLimiter.record(ip);
+    if (!(await verifyPasswordAsync(formField(body, 'currentPassword'), auth.passwordHash, auth.passwordSalt))) {
       return c.redirect('/admin?error=' + encodeURIComponent('Current password is incorrect') + '#security');
     }
     passwordLimiter.reset(ip);
@@ -825,8 +849,8 @@ export function createApp(deps: AppDeps): Hono {
     if (passwordLimiter.isBlocked(ip)) {
       return c.redirect('/admin?error=' + encodeURIComponent('Too many attempts. Try again later.'));
     }
-    if (!verifyPassword(formField(body, 'currentPassword'), auth.passwordHash, auth.passwordSalt)) {
-      passwordLimiter.record(ip);
+    passwordLimiter.record(ip);
+    if (!(await verifyPasswordAsync(formField(body, 'currentPassword'), auth.passwordHash, auth.passwordSalt))) {
       return c.redirect('/admin?error=' + encodeURIComponent('Current password is incorrect'));
     }
     auth.totpSecret = '';
@@ -846,8 +870,8 @@ export function createApp(deps: AppDeps): Hono {
     if (passwordLimiter.isBlocked(ip)) {
       return c.json({ error: 'Too many attempts. Try again later.' }, 429);
     }
-    if (!verifyPassword(formField(body, 'currentPassword'), auth.passwordHash, auth.passwordSalt)) {
-      passwordLimiter.record(ip);
+    passwordLimiter.record(ip);
+    if (!(await verifyPasswordAsync(formField(body, 'currentPassword'), auth.passwordHash, auth.passwordSalt))) {
       return c.json({ error: 'Current password is incorrect' }, 401);
     }
     passwordLimiter.reset(ip);
@@ -927,8 +951,8 @@ export function createApp(deps: AppDeps): Hono {
     if (passwordLimiter.isBlocked(ip)) {
       return c.redirect('/admin?error=' + encodeURIComponent('Too many attempts. Try again later.'));
     }
-    if (!verifyPassword(formField(body, 'currentPassword'), auth.passwordHash, auth.passwordSalt)) {
-      passwordLimiter.record(ip);
+    passwordLimiter.record(ip);
+    if (!(await verifyPasswordAsync(formField(body, 'currentPassword'), auth.passwordHash, auth.passwordSalt))) {
       return c.redirect('/admin?error=' + encodeURIComponent('Current password is incorrect'));
     }
     const id = Number.parseInt(c.req.param('id'), 10);
