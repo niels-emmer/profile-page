@@ -1,7 +1,7 @@
 {
   "name": "profile-page",
   "version": "1.2.0",
-  "description": "Minimal self-hosted single-user profile page with an online admin editor.",
+  "description": "Minimal self-hosted single-user profile page with an online admin editor — and the right signals for non-human visitors: search engines, link previews, AI agents, contact apps, and mail clients.",
   "type": "module",
   "license": "MIT",
   "engines": {
