@@ -74,6 +74,12 @@ footprint, and your data stays on your own disk.
   password and forces you to pick your own on first login; change it any time
   from the Security section (signs out other sessions), or reset a forgotten one
   with a single `docker exec` command.
+- **Two-factor authentication & passkeys** — from the Security section, add a
+  TOTP authenticator app (QR code or manual key, confirmed with a code) and/or
+  multiple named passkeys (Touch ID, Windows Hello, security keys). Once a
+  factor is enrolled, the password alone cannot sign in: password sign-in needs
+  the TOTP code, and a passkey signs in without a password. Adding or removing a
+  factor signs out other sessions; locked out? Reset from the container shell.
 - **Crawler- and agent-friendly** — `robots.txt`, `sitemap.xml` (with `lastmod`),
   `llms.txt` (with an identity `Facts` block), a canonical link, `theme-color`,
   schema.org `ProfilePage`/`Person` JSON-LD, and site-verification files served
@@ -159,19 +165,59 @@ Everything is edited from the built-in admin panel — no config files, no redep
    `http://localhost:3000/admin` locally). You are redirected to `/login`.
 2. Sign in. A fresh install starts with the bootstrap password **`changeme`**;
    the first visit to `/admin` then asks you to pick your own secure password.
+   You can then add two-factor authentication or a passkey in **Security**.
 3. Edit and save — changes appear on the public page immediately.
 
-### Forgot your password?
+### Two-factor authentication and passkeys
 
-Reset it from the container, then restart so the app picks it up (this also
-signs out every session):
+Everything is managed in the admin **Security** section:
+
+- **Authenticator app (TOTP)** — enter your current password and click **Set up
+  authenticator app**, scan the QR code (or enter the manual key) with any
+  standard authenticator app (Google Authenticator, Aegis, 1Password, …), and
+  confirm with a generated 6-digit code. Codes are standard RFC 6238: SHA-1, 6
+  digits, 30-second step with ±1 step drift; a code cannot be replayed.
+  Disabling requires your current password.
+- **Passkeys** — give the passkey a name, enter your current password, and
+  click **Add passkey**. Your browser prompts for Touch ID, Windows Hello, a
+  security key, or a synced passkey (iCloud/Google). Passkeys are discoverable
+  and require user verification, so **Sign in with passkey** on `/login` needs
+  no password and no code. You can enrol multiple devices; removing one requires
+  your current password.
+
+How login behaves once a factor exists:
+
+- With TOTP enabled, the password leads to a second step asking for the code.
+- With a passkey enrolled, `/login` offers **Sign in with passkey**; the password
+  alone is refused. A passkey is a complete factor — when both are enabled,
+  passkey sign-in does not also ask for a TOTP code, while password + code still
+  works.
+- Adding, removing, or disabling a factor rotates the session secret, signing
+  out every other session and keeping the current one. Enrolling or removing a
+  factor requires your current password.
+
+Passkeys need HTTPS (or `localhost`) and a browser/device with WebAuthn support;
+they are bound to the site's domain, so set `BASE_URL` and keep the domain
+stable — changing it invalidates enrolled passkeys. Second-factor state lives in
+the database (`data/profile.db`) and is **not** part of the content backup or
+seed files.
+
+### Forgot your password or second factor?
+
+Reset from the container, then restart so the app picks it up (these also sign
+out every session):
 
 ```bash
+# Forgot your password? Resets it and clears TOTP + passkeys.
 docker exec -it profile-page node src/reset-password.ts
 docker compose restart profile-page
 # resets to "changeme" — log in and you will be asked to set a new one
 # or pick the new password directly:
 docker exec -it profile-page node src/reset-password.ts 'my-new-password'
+docker compose restart profile-page
+
+# Forgot your second factor? Clears TOTP + passkeys, keeps the password.
+docker exec -it profile-page node src/reset-mfa.ts
 docker compose restart profile-page
 ```
 
@@ -189,7 +235,7 @@ The panel covers:
 | **OpenPGP** | Paste an ASCII-armored public key to publish it at `/pgp.asc` and make it auto-discoverable via Web Key Directory (private keys are rejected) |
 | **Links** | Add, edit, delete, and drag-to-reorder your link buttons, with an optional "more info" description shown in a hover card and an optional short-link slug |
 | **Backup & restore** | Download or restore the whole profile as a `.tar.gz` |
-| **Security** | Change your admin password (signs out other sessions) |
+| **Security** | Change your admin password, enrol an authenticator app (TOTP), and add or remove passkeys |
 
 ### Link icons
 
@@ -289,7 +335,7 @@ All configuration is via environment variables (see `.env.example`).
 | `PROXY_NETWORK` | `proxy-net` | External Docker network shared with your reverse proxy |
 | `SESSION_SECRET` | *(generated)* | Cookie signing secret. Generated and persisted if unset. |
 | `SECURE_COOKIES` | `true` in production | Adds the `Secure` flag to session cookies. Set `false` only for plain-HTTP local development. |
-| `BASE_URL` | *(request host)* | Public base URL for absolute URLs in meta tags and discovery files. |
+| `BASE_URL` | *(request host)* | Public base URL for absolute URLs in meta tags and discovery files. Also determines the WebAuthn RP ID/origin for passkeys — set it to your public HTTPS origin and keep the domain stable (passkeys are bound to it). |
 
 ## Seeding personal content
 
@@ -309,10 +355,12 @@ together. Both live in the gitignored `data/` directory and are never committed.
 
 ## Security
 
-See [SECURITY.md](SECURITY.md). Highlights: scrypt password hashing, signed
-HttpOnly `SameSite=Lax` cookies, CSRF protection, login rate limiting, upload
-validation, OpenPGP key validation, strict security headers, parameterised SQL,
-and a non-root, read-only container.
+See [SECURITY.md](SECURITY.md). Highlights: scrypt password hashing, optional
+TOTP and phishing-resistant passkey sign-in (hand-written, zero dependencies),
+replay-protected codes, signed HttpOnly `SameSite=Lax` cookies, CSRF protection,
+login rate limiting across both sign-in steps, upload validation, OpenPGP key
+validation, strict security headers, parameterised SQL, and a non-root,
+read-only container.
 
 ## Documentation
 

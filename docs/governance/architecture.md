@@ -39,7 +39,11 @@ src/
   db.ts         schema + queries (profile, links, settings, auth) + ensureSeeded
   defaults.ts   DEFAULT_PROFILE / DEFAULT_BACKGROUND / DEFAULT_THEME / DEFAULT_LINKS / DEFAULT_SEED
   types.ts      domain types: Profile, Link, NewLink, ThemeSettings, BackgroundSettings, ThemeMode, SeedFile
-  auth.ts       scrypt hashing, HMAC session tokens, CSRF, RateLimiter, ensureAuth, isDefaultPassword
+  auth.ts       scrypt hashing, HMAC session tokens, expiring auth/challenge tokens, CSRF,
+                RateLimiter, ensureAuth, isDefaultPassword
+  totp.ts       RFC 6238 TOTP (base32, SHA-1, 6 digits, 30s, ±1 drift, replay rejection) + otpauth URI
+  webauthn.ts   dependency-free WebAuthn: CBOR decoder, COSE→JWK (ES256/RS256/EdDSA),
+                registration/assertion verification (challenge, origin, RP ID, UV, counter)
   validate.ts   shared input validation (URLs, asset refs, enums, hex colours, opacity,
                 short-link slugs and reserved paths)
   render.ts     renderProfilePage, renderLoginPage, renderSetPasswordPage, renderAdminPage, discovery files,
@@ -54,13 +58,15 @@ src/
   backup.ts     buildBackup / restoreBackup
   seed-file.ts  parseSeed / validateSeed / applySeed
   seed.ts       CLI: `node src/seed.ts [seed.json]`
-  reset-password.ts CLI: `node src/reset-password.ts [new-password]` — resets the admin password (default `changeme`) and rotates the session secret
+  reset-password.ts CLI: `node src/reset-password.ts [new-password]` — resets the admin password (default `changeme`), clears TOTP + passkeys, and rotates the session secret
+  reset-mfa.ts  CLI: `node src/reset-mfa.ts` — clears TOTP + passkeys (keeps the password) and rotates the session secret
 public/
   css/style.css      public page (reimplements the LinkStack/Skeleton look)
   css/admin.css      admin UI (shadcn-inspired dark theme, hand-written)
   css/fontawesome.css Font Awesome Free 6.7.1 (full set)
   js/admin.js        progressive enhancement (presets, confirm, avatar preview, sliders, drag reorder,
                      icon-type toggle, icon upload, short-link check, section nav, OG-card generation)
+  js/auth.js         passkey sign-in and enrollment (WebAuthn); loaded on /login and /admin
   js/theme.js        visitor theme switcher (loaded synchronously in <head> when enabled)
   js/qr.js           QR modal enhancement (focus handling and Escape)
   icons/*.svg        bundled Simple Icons (white fill)
@@ -102,7 +108,9 @@ Four tables (`src/db.ts`):
 | `profile` | single row, `id = 1` | name, tagline, description, avatar_path |
 | `links` | one row per link | ordered by `position`; colours, an optional "more info" description, and an optional unique short-link slug per link |
 | `settings` | key/value | **all theme state** under `theme.*` keys |
-| `auth` | single row, `id = 1` | password hash + salt, session secret |
+| `auth` | single row, `id = 1` | password hash + salt, session secret, TOTP secret/enabled/last-step |
+| `passkeys` | one row per passkey | credential id, public key JWK, algorithm, counter, label, timestamps |
+| `used_challenges` | transient | consumed WebAuthn challenges (single-use) with expiry |
 
 **Theme state is a key/value bag**, e.g. `theme.backgroundDark`,
 `theme.defaultMode`, `theme.backgroundImageDark.imagePath`,
@@ -138,9 +146,13 @@ passes through `escapeHtml`; every CSS value through `sanitizeCss`.
   `rel="alternate"` including the OpenPGP key when set), a per-request `<style>`
   block for the theme, the avatar-triggered QR modal (an inline SVG built by
   `qr.ts`), and the visitor switcher when enabled.
-- **`renderLoginPage`** — the password form (sets the CSRF cookie).
+- **`renderLoginPage`** — the password form (sets the CSRF cookie) and, when a
+  passkey is enrolled, the **Sign in with passkey** button (password form hidden
+  when a passkey is the only factor). **`renderTotpPage`** — the second step
+  after a password when TOTP is enabled.
 - **`renderAdminPage`** — the editor: nav, profile, identity, openpgp, theme,
-  avatar, preview, favicon, background, links, backup/restore, security.
+  avatar, preview, favicon, background, links, backup/restore, security (password,
+  TOTP setup/disable, passkey list/add/remove).
 - **Discovery files** — `renderRobotsTxt`, `renderSitemap`, `renderLlmsTxt`, and
   `src/contact.ts` for `contact.vcf` / `contact.json` / WebFinger. When an
   OpenPGP key is set they also point at `/pgp.asc`, and `src/pgp.ts` drives the
@@ -165,11 +177,27 @@ passes through `escapeHtml`; every CSS value through `sanitizeCss`.
 - Forgot the password? `node src/reset-password.ts [new-password]` resets it
   (default `changeme`) and rotates the session secret; in the container:
   `docker exec -it profile-page node src/reset-password.ts`.
+- **Second factors** are optional and managed in the Security section. **TOTP**
+  (`src/totp.ts`) is enabled after confirming a code from the QR/manual key;
+  the password step then sets a signed 5-minute pending cookie and redirects to
+  `/login/totp`, and the last accepted time step is stored so codes cannot be
+  replayed. **Passkeys** (`src/webauthn.ts`) are discoverable WebAuthn
+  credentials with user verification; `/login` offers passwordless sign-in when
+  any passkey is enrolled (a passkey is a complete factor and does not also ask
+  for TOTP), and password-only login is refused once a factor exists. WebAuthn challenge/pending cookies are short-lived HMAC tokens signed
+  with the session secret; each challenge is also consumed once server-side
+  (`used_challenges`). Enrolling/removing a factor requires the current password.
+  Adding/removing/disabling any factor rotates the session secret, signing out
+  other sessions. Lost factors are recovered with
+  the CLI (`reset-mfa.ts` / `reset-password.ts`). Examples: `totpCode`,
+  `verifyTotp`, `verifyRegistration`, `verifyAssertion`.
 - Sessions are **stateless** HMAC-SHA256 tokens (`<expiry-ms>.<hmac>`), 7-day TTL,
   in an `HttpOnly`, `SameSite=Lax`, `Secure` (in production) cookie.
 - Every state-changing POST uses a **double-submit CSRF cookie**.
 - Login is **rate-limited** (5 / 15 min per client IP; the IP is the *last*
-  `X-Forwarded-For` entry).
+  `X-Forwarded-For` entry), shared across the password and second-factor steps.
+- **Backups and seeds contain content only** — never the password, session
+  secret, TOTP secret, or passkeys.
 
 Full threat model: [SECURITY.md](../../SECURITY.md).
 

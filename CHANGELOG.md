@@ -8,6 +8,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Two-factor authentication (TOTP)**: from the admin **Security** section,
+  enrol an authenticator app (QR code or manual key, confirmed with a code).
+  Standard RFC 6238 (SHA-1, 6 digits, 30-second step, ±1 step drift, replay
+  rejection). Login becomes password → 6-digit code; disabling requires the
+  current password. Hand-written on `node:crypto` (no new dependency).
+- **Passkeys (WebAuthn)**: enrol multiple named passkeys (Touch ID, Windows
+  Hello, security keys) from **Security** and sign in from `/login` without a
+  password. Discoverable credentials with user verification; ES256/RS256/EdDSA;
+  challenge/origin/RP ID/signature/counter checks; hand-written CBOR/COSE
+  verification on `node:crypto` (no new dependency). Passkeys are bound to the
+  configured domain (`BASE_URL`) and need HTTPS or `localhost`.
+- **Password-only login refused once a factor exists**, and every factor change
+  (enrol, remove, disable) requires the current password, rotates the session
+  secret (signing out other sessions), and consumes WebAuthn challenges
+  single-use server-side. Second factors are stored in the database only and
+  never included in backups or seeds.
+- **Second-factor recovery**: new `node src/reset-mfa.ts` clears TOTP and
+  passkeys while keeping the password; `node src/reset-password.ts` also clears
+  both factors. Both rotate the session secret.
 - **OpenPGP public key**: paste an ASCII-armored public key in the admin
   **OpenPGP** section and it is published at `/pgp.asc` (`application/pgp-keys`).
   Private keys, malformed armor, and non-public-key blocks are rejected. The key

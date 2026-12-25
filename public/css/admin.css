@@ -437,6 +437,16 @@ html {
   color: hsl(0 90% 75%);
 }
 
+.admin-muted code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8125rem;
+  padding: 0.125rem 0.375rem;
+  border-radius: calc(var(--radius) - 4px);
+  background: hsl(var(--secondary));
+  color: hsl(var(--secondary-foreground));
+  word-break: break-all;
+}
+
 /* ---------------------------- media previews --------------------------- */
 
 .admin-avatar {

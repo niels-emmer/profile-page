@@ -8,15 +8,18 @@ import { bodyLimit } from 'hono/body-limit';
 import { getCookie, setCookie } from 'hono/cookie';
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  AUTH_TOKEN_TTL_MS,
   CSRF_COOKIE,
   SESSION_COOKIE,
   SESSION_TTL_SECONDS,
   RateLimiter,
+  createAuthToken,
   createSessionToken,
   csrfMatches,
   generateCsrfToken,
   hashPassword,
   isDefaultPassword,
+  verifyAuthToken,
   verifyPassword,
   verifySessionToken,
 } from './auth.ts';
@@ -25,15 +28,22 @@ import type { Config } from './config.ts';
 import { renderContactJson, renderVCard, renderWebFinger, vcardSlug } from './contact.ts';
 import { DEFAULT_THEME } from './defaults.ts';
 import {
+  claimTotpStep,
+  consumeChallenge,
   createLink,
+  createPasskey,
   deleteLink,
+  deletePasskey,
   getEntity,
   getLinkByShortlink,
+  getPasskey,
+  getPasskeyByCredentialId,
   getPgpKey,
   getProfile,
   getProfileUpdatedAt,
   getTheme,
   listLinks,
+  listPasskeys,
   reorderLinks,
   saveAuth,
   saveEntity,
@@ -41,6 +51,7 @@ import {
   saveProfile,
   saveTheme,
   updateLink,
+  updatePasskeyUsage,
   type AuthRecord,
 } from './db.ts';
 import {
@@ -57,8 +68,17 @@ import {
   renderRobotsTxt,
   renderSetPasswordPage,
   renderSitemap,
+  renderTotpPage,
 } from './render.ts';
+import { generateTotpSecret, verifyTotp } from './totp.ts';
 import type { BackgroundSettings, NewLink, ThemeSettings } from './types.ts';
+import {
+  WebAuthnError,
+  base64urlToBytes,
+  bytesToBase64url,
+  verifyAssertion,
+  verifyRegistration,
+} from './webauthn.ts';
 import { MAX_BACKGROUND_BYTES, UploadError, deleteUpload, saveImage } from './upload.ts';
 import {
   MAX_LINK_DESCRIPTION,
@@ -121,6 +141,9 @@ function rootFileMime(name: string): string {
 }
 
 const LOGIN_BODY_LIMIT = 16 * 1024;
+const PENDING_COOKIE = 'login_pending';
+const WEBAUTHN_COOKIE = 'webauthn_challenge';
+const PASSKEY_USER_HANDLE = bytesToBase64url(Buffer.from('profile-page-admin', 'utf8'));
 const TEXT_BODY_LIMIT = 64 * 1024;
 const PGP_BODY_LIMIT = 512 * 1024;
 const AVATAR_BODY_LIMIT = 6 * 1024 * 1024;
@@ -138,8 +161,10 @@ export function createApp(deps: AppDeps): Hono {
   const { config, db, auth } = deps;
   const publicDir = deps.publicDir ?? './public';
   const loginLimiter = new RateLimiter(5, 15 * 60 * 1000);
-  // Password changes probe the current password, so they get their own limiter.
+  // Password changes and factor enrolment probe the current password.
   const passwordLimiter = new RateLimiter(10, 15 * 60 * 1000);
+  // Confirming a pending TOTP secret is a 6-digit code check; throttle it.
+  const totpLimiter = new RateLimiter(5, 15 * 60 * 1000);
   const app = new Hono();
 
   /* ---------------------------- security headers ------------------------- */
@@ -250,6 +275,64 @@ export function createApp(deps: AppDeps): Hono {
     return token !== undefined && verifySessionToken(auth.sessionSecret, token);
   }
 
+  function hasPasskeys(): boolean {
+    return listPasskeys(db).length > 0;
+  }
+
+  function issueSession(c: Context): void {
+    setCookie(c, SESSION_COOKIE, createSessionToken(auth.sessionSecret), {
+      path: '/',
+      httpOnly: true,
+      sameSite: 'Lax',
+      secure: config.secureCookies,
+      maxAge: SESSION_TTL_SECONDS,
+    });
+  }
+
+  function setShortCookie(c: Context, name: string, value: string, path: string): void {
+    setCookie(c, name, value, {
+      path,
+      httpOnly: true,
+      sameSite: 'Lax',
+      secure: config.secureCookies,
+      maxAge: AUTH_TOKEN_TTL_MS / 1000,
+    });
+  }
+
+  function clearShortCookie(c: Context, name: string, path: string): void {
+    setCookie(c, name, '', {
+      path,
+      httpOnly: true,
+      sameSite: 'Lax',
+      secure: config.secureCookies,
+      maxAge: 0,
+    });
+  }
+
+  /** RP ID and origin for WebAuthn; from BASE_URL when set, else the request. */
+  function webauthnContext(c: Context): { rpId: string; origin: string } {
+    const url = new URL(requestBaseUrl(c));
+    return { rpId: url.hostname, origin: url.origin };
+  }
+
+  function renderLogin(c: Context, error?: string): string {
+    const passkeyAvailable = hasPasskeys();
+    return renderLoginPage(ensureCsrf(c), error, {
+      passkeyAvailable,
+      passwordDisabled: passkeyAvailable && !auth.totpEnabled,
+    });
+  }
+
+  /**
+   * Rotate the session secret (signing out every other session) and re-issue
+   * the current one. Persists the whole in-memory auth record.
+   */
+  function rotateSession(c: Context): void {
+    auth.sessionSecret = randomBytes(32).toString('hex');
+    saveAuth(db, auth);
+    issueSession(c);
+  }
+
   /** Gate every /admin route before any body is read. */
   const authGuard = async (c: Context, next: () => Promise<void>): Promise<Response | void> => {
     if (!isAuthenticated(c)) return c.redirect('/login');
@@ -272,21 +355,12 @@ export function createApp(deps: AppDeps): Hono {
    */
   function applyPasswordChange(c: Context, next: string): void {
     const salt = randomBytes(16).toString('hex');
-    const rotatedSecret = randomBytes(32).toString('hex');
     const hash = hashPassword(next, salt);
-    saveAuth(db, { passwordHash: hash, passwordSalt: salt, sessionSecret: rotatedSecret });
     // The in-memory record is what the session guard and login check; keep it
-    // in sync so the change takes effect immediately.
+    // in sync so the change takes effect immediately. Enrolled factors stay.
     auth.passwordHash = hash;
     auth.passwordSalt = salt;
-    auth.sessionSecret = rotatedSecret;
-    setCookie(c, SESSION_COOKIE, createSessionToken(rotatedSecret), {
-      path: '/',
-      httpOnly: true,
-      sameSite: 'Lax',
-      secure: config.secureCookies,
-      maxAge: SESSION_TTL_SECONDS,
-    });
+    rotateSession(c);
   }
 
   function parseLinkForm(body: Record<string, unknown>): NewLink {
@@ -465,32 +539,150 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get('/login', (c) => {
     if (isAuthenticated(c)) return c.redirect('/admin');
-    return c.html(renderLoginPage(ensureCsrf(c)));
+    return c.html(renderLogin(c));
   });
 
   app.post('/login', bodyLimit({ maxSize: LOGIN_BODY_LIMIT }), async (c) => {
     const ip = clientIp(c);
     if (loginLimiter.isBlocked(ip)) {
-      return c.html(renderLoginPage(ensureCsrf(c), 'Too many attempts. Try again later.'), 429);
+      return c.html(renderLogin(c, 'Too many attempts. Try again later.'), 429);
     }
     const body = await c.req.parseBody();
     if (!csrfOk(c, formField(body, 'csrf'))) {
-      return c.html(renderLoginPage(ensureCsrf(c), 'Invalid request. Try again.'), 403);
+      return c.html(renderLogin(c, 'Invalid request. Try again.'), 403);
     }
     const password = formField(body, 'password');
-    if (verifyPassword(password, auth.passwordHash, auth.passwordSalt)) {
-      loginLimiter.reset(ip);
-      setCookie(c, SESSION_COOKIE, createSessionToken(auth.sessionSecret), {
-        path: '/',
-        httpOnly: true,
-        sameSite: 'Lax',
-        secure: config.secureCookies,
-        maxAge: SESSION_TTL_SECONDS,
-      });
-      return c.redirect('/admin');
+    if (!verifyPassword(password, auth.passwordHash, auth.passwordSalt)) {
+      loginLimiter.record(ip);
+      return c.html(renderLogin(c, 'Incorrect password.'), 401);
     }
-    loginLimiter.record(ip);
-    return c.html(renderLoginPage(ensureCsrf(c), 'Incorrect password.'), 401);
+    if (auth.totpEnabled) {
+      // Password is only the first factor; hold the pending state in a
+      // short-lived signed cookie until the TOTP code is verified.
+      const token = createAuthToken(auth.sessionSecret, 'pending');
+      setShortCookie(c, PENDING_COOKIE, token, '/login');
+      return c.redirect('/login/totp');
+    }
+    if (hasPasskeys()) {
+      // A passkey is the only usable factor; a correct password alone is not
+      // enough to grant a session.
+      return c.html(renderLogin(c, 'Use your passkey to sign in.'), 401);
+    }
+    loginLimiter.reset(ip);
+    issueSession(c);
+    return c.redirect('/admin');
+  });
+
+  app.get('/login/totp', (c) => {
+    const pending = verifyAuthToken(
+      auth.sessionSecret,
+      getCookie(c, PENDING_COOKIE) ?? '',
+      'pending',
+    );
+    if (pending === undefined || !auth.totpEnabled) return c.redirect('/login');
+    return c.html(renderTotpPage(ensureCsrf(c), c.req.query('error')));
+  });
+
+  app.post('/login/totp', bodyLimit({ maxSize: LOGIN_BODY_LIMIT }), async (c) => {
+    const pending = verifyAuthToken(
+      auth.sessionSecret,
+      getCookie(c, PENDING_COOKIE) ?? '',
+      'pending',
+    );
+    if (pending === undefined || !auth.totpEnabled) return c.redirect('/login');
+    const ip = clientIp(c);
+    if (loginLimiter.isBlocked(ip)) {
+      return c.html(renderTotpPage(ensureCsrf(c), 'Too many attempts. Try again later.'), 429);
+    }
+    const body = await c.req.parseBody();
+    if (!csrfOk(c, formField(body, 'csrf'))) return c.text('Invalid CSRF token', 403);
+    const result = verifyTotp(
+      auth.totpSecret,
+      formField(body, 'code'),
+      Date.now(),
+      auth.totpLastStep,
+    );
+    if (!result.ok || !claimTotpStep(db, result.step)) {
+      loginLimiter.record(ip);
+      return c.html(renderTotpPage(ensureCsrf(c), 'Invalid code. Try again.'), 401);
+    }
+    auth.totpLastStep = result.step;
+    loginLimiter.reset(ip);
+    clearShortCookie(c, PENDING_COOKIE, '/login');
+    issueSession(c);
+    return c.redirect('/admin');
+  });
+
+  app.post('/login/passkey/options', formLimit, async (c) => {
+    const body = await c.req.parseBody();
+    if (!csrfOk(c, formField(body, 'csrf'))) {
+      return c.json({ error: 'Invalid CSRF token' }, 403);
+    }
+    const ip = clientIp(c);
+    if (loginLimiter.isBlocked(ip)) {
+      return c.json({ error: 'Too many attempts. Try again later.' }, 429);
+    }
+    if (!hasPasskeys()) return c.json({ error: 'No passkeys are registered.' }, 400);
+    const { rpId } = webauthnContext(c);
+    const challenge = bytesToBase64url(randomBytes(32));
+    setShortCookie(
+      c,
+      WEBAUTHN_COOKIE,
+      createAuthToken(auth.sessionSecret, 'webauthn-login', challenge),
+      '/login',
+    );
+    return c.json({
+      challenge,
+      rpId,
+      timeout: 60000,
+      userVerification: 'required',
+      allowCredentials: [],
+    });
+  });
+
+  app.post('/login/passkey/verify', formLimit, async (c) => {
+    const body = await c.req.parseBody();
+    if (!csrfOk(c, formField(body, 'csrf'))) {
+      return c.json({ error: 'Invalid CSRF token' }, 403);
+    }
+    const ip = clientIp(c);
+    if (loginLimiter.isBlocked(ip)) {
+      return c.json({ error: 'Too many attempts. Try again later.' }, 429);
+    }
+    const challenge = verifyAuthToken(
+      auth.sessionSecret,
+      getCookie(c, WEBAUTHN_COOKIE) ?? '',
+      'webauthn-login',
+    );
+    if (challenge === undefined || !consumeChallenge(db, challenge, AUTH_TOKEN_TTL_MS)) {
+      return c.json({ error: 'Passkey request expired. Try again.' }, 400);
+    }
+    try {
+      const credentialId = bytesToBase64url(base64urlToBytes(formField(body, 'credentialId')));
+      const passkey = getPasskeyByCredentialId(db, credentialId);
+      if (passkey === undefined) throw new WebAuthnError('Passkey sign-in failed.');
+      const { rpId, origin } = webauthnContext(c);
+      const result = verifyAssertion({
+        clientDataJSON: base64urlToBytes(formField(body, 'clientDataJSON')),
+        authenticatorData: base64urlToBytes(formField(body, 'authenticatorData')),
+        signature: base64urlToBytes(formField(body, 'signature')),
+        publicKey: passkey.publicKey,
+        algorithm: passkey.algorithm,
+        counter: passkey.counter,
+        expectedChallenge: challenge,
+        expectedOrigin: origin,
+        expectedRpId: rpId,
+      });
+      updatePasskeyUsage(db, passkey.id, result.counter);
+      loginLimiter.reset(ip);
+      clearShortCookie(c, WEBAUTHN_COOKIE, '/login');
+      issueSession(c);
+      return c.json({ ok: true, redirect: '/admin' });
+    } catch {
+      loginLimiter.record(ip);
+      clearShortCookie(c, WEBAUTHN_COOKIE, '/login');
+      return c.json({ error: 'Passkey sign-in failed.' }, 401);
+    }
   });
 
   app.post('/logout', formLimit, async (c) => {
@@ -565,6 +757,189 @@ export function createApp(deps: AppDeps): Hono {
     return c.redirect('/admin?ok=1');
   });
 
+  /* ---------------------- two-factor / passkeys ------------------------- */
+
+  app.post('/admin/totp/begin', formLimit, async (c) => {
+    const body = await c.req.parseBody();
+    if (!csrfOk(c, formField(body, 'csrf'))) return c.text('Invalid CSRF token', 403);
+    if (auth.totpEnabled) {
+      return c.redirect('/admin?error=' + encodeURIComponent('Two-factor authentication is already enabled'));
+    }
+    const ip = clientIp(c);
+    if (passwordLimiter.isBlocked(ip)) {
+      return c.redirect('/admin?error=' + encodeURIComponent('Too many attempts. Try again later.'));
+    }
+    if (!verifyPassword(formField(body, 'currentPassword'), auth.passwordHash, auth.passwordSalt)) {
+      passwordLimiter.record(ip);
+      return c.redirect('/admin?error=' + encodeURIComponent('Current password is incorrect') + '#security');
+    }
+    passwordLimiter.reset(ip);
+    auth.totpSecret = generateTotpSecret();
+    auth.totpEnabled = false;
+    auth.totpLastStep = -1;
+    saveAuth(db, auth);
+    return c.redirect('/admin?ok=1#security');
+  });
+
+  app.post('/admin/totp/cancel', formLimit, async (c) => {
+    const body = await c.req.parseBody();
+    if (!csrfOk(c, formField(body, 'csrf'))) return c.text('Invalid CSRF token', 403);
+    if (!auth.totpEnabled) {
+      auth.totpSecret = '';
+      auth.totpLastStep = -1;
+      saveAuth(db, auth);
+    }
+    return c.redirect('/admin#security');
+  });
+
+  app.post('/admin/totp/enable', formLimit, async (c) => {
+    const body = await c.req.parseBody();
+    if (!csrfOk(c, formField(body, 'csrf'))) return c.text('Invalid CSRF token', 403);
+    if (auth.totpEnabled) return c.redirect('/admin?ok=1#security');
+    if (auth.totpSecret.length === 0) {
+      return c.redirect('/admin?error=' + encodeURIComponent('Start two-factor setup first'));
+    }
+    const ip = clientIp(c);
+    if (totpLimiter.isBlocked(ip)) {
+      return c.redirect('/admin?error=' + encodeURIComponent('Too many attempts. Try again later.') + '#security');
+    }
+    const result = verifyTotp(auth.totpSecret, formField(body, 'code'), Date.now(), -1);
+    if (!result.ok) {
+      totpLimiter.record(ip);
+      return c.redirect('/admin?error=' + encodeURIComponent('Invalid authentication code') + '#security');
+    }
+    if (!claimTotpStep(db, result.step)) {
+      return c.redirect('/admin?error=' + encodeURIComponent('Invalid authentication code') + '#security');
+    }
+    totpLimiter.reset(ip);
+    auth.totpEnabled = true;
+    auth.totpLastStep = result.step;
+    rotateSession(c);
+    return c.redirect('/admin?ok=1#security');
+  });
+
+  app.post('/admin/totp/disable', formLimit, async (c) => {
+    const body = await c.req.parseBody();
+    if (!csrfOk(c, formField(body, 'csrf'))) return c.text('Invalid CSRF token', 403);
+    const ip = clientIp(c);
+    if (passwordLimiter.isBlocked(ip)) {
+      return c.redirect('/admin?error=' + encodeURIComponent('Too many attempts. Try again later.'));
+    }
+    if (!verifyPassword(formField(body, 'currentPassword'), auth.passwordHash, auth.passwordSalt)) {
+      passwordLimiter.record(ip);
+      return c.redirect('/admin?error=' + encodeURIComponent('Current password is incorrect'));
+    }
+    auth.totpSecret = '';
+    auth.totpEnabled = false;
+    auth.totpLastStep = -1;
+    rotateSession(c);
+    passwordLimiter.reset(ip);
+    return c.redirect('/admin?ok=1#security');
+  });
+
+  app.post('/admin/passkeys/options', formLimit, async (c) => {
+    const body = await c.req.parseBody();
+    if (!csrfOk(c, formField(body, 'csrf'))) {
+      return c.json({ error: 'Invalid CSRF token' }, 403);
+    }
+    const ip = clientIp(c);
+    if (passwordLimiter.isBlocked(ip)) {
+      return c.json({ error: 'Too many attempts. Try again later.' }, 429);
+    }
+    if (!verifyPassword(formField(body, 'currentPassword'), auth.passwordHash, auth.passwordSalt)) {
+      passwordLimiter.record(ip);
+      return c.json({ error: 'Current password is incorrect' }, 401);
+    }
+    passwordLimiter.reset(ip);
+    const { rpId } = webauthnContext(c);
+    const challenge = bytesToBase64url(randomBytes(32));
+    setShortCookie(
+      c,
+      WEBAUTHN_COOKIE,
+      createAuthToken(auth.sessionSecret, 'webauthn-register', challenge),
+      '/admin',
+    );
+    const profile = getProfile(db);
+    return c.json({
+      challenge,
+      rp: { id: rpId, name: 'profile-page' },
+      user: {
+        id: PASSKEY_USER_HANDLE,
+        name: 'admin',
+        displayName: profile.name.length > 0 ? profile.name : 'Admin',
+      },
+      pubKeyCredParams: [
+        { type: 'public-key', alg: -7 },
+        { type: 'public-key', alg: -257 },
+        { type: 'public-key', alg: -8 },
+      ],
+      timeout: 60000,
+      attestation: 'none',
+      authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+      excludeCredentials: listPasskeys(db).map((passkey) => ({
+        type: 'public-key',
+        id: passkey.credentialId,
+      })),
+    });
+  });
+
+  app.post('/admin/passkeys', formLimit, async (c) => {
+    const body = await c.req.parseBody();
+    if (!csrfOk(c, formField(body, 'csrf'))) {
+      return c.json({ error: 'Invalid CSRF token' }, 403);
+    }
+    const challenge = verifyAuthToken(
+      auth.sessionSecret,
+      getCookie(c, WEBAUTHN_COOKIE) ?? '',
+      'webauthn-register',
+    );
+    if (challenge === undefined || !consumeChallenge(db, challenge, AUTH_TOKEN_TTL_MS)) {
+      return c.json({ error: 'Passkey setup expired. Try again.' }, 400);
+    }
+    try {
+      const { rpId, origin } = webauthnContext(c);
+      const result = verifyRegistration({
+        attestationObject: base64urlToBytes(formField(body, 'attestationObject')),
+        clientDataJSON: base64urlToBytes(formField(body, 'clientDataJSON')),
+        expectedChallenge: challenge,
+        expectedOrigin: origin,
+        expectedRpId: rpId,
+      });
+      const label = cleanText(formField(body, 'label'), 64) || 'Passkey';
+      createPasskey(db, { ...result, label });
+      rotateSession(c);
+      clearShortCookie(c, WEBAUTHN_COOKIE, '/admin');
+      return c.json({ ok: true, redirect: '/admin?ok=1#security' });
+    } catch (error) {
+      clearShortCookie(c, WEBAUTHN_COOKIE, '/admin');
+      if (error instanceof WebAuthnError) return c.json({ error: error.message }, 400);
+      if (error instanceof Error && /UNIQUE constraint failed/i.test(error.message)) {
+        return c.json({ error: 'This passkey is already registered.' }, 400);
+      }
+      throw error;
+    }
+  });
+
+  app.post('/admin/passkeys/:id/delete', formLimit, async (c) => {
+    const body = await c.req.parseBody();
+    if (!csrfOk(c, formField(body, 'csrf'))) return c.text('Invalid CSRF token', 403);
+    const ip = clientIp(c);
+    if (passwordLimiter.isBlocked(ip)) {
+      return c.redirect('/admin?error=' + encodeURIComponent('Too many attempts. Try again later.'));
+    }
+    if (!verifyPassword(formField(body, 'currentPassword'), auth.passwordHash, auth.passwordSalt)) {
+      passwordLimiter.record(ip);
+      return c.redirect('/admin?error=' + encodeURIComponent('Current password is incorrect'));
+    }
+    const id = Number.parseInt(c.req.param('id'), 10);
+    if (Number.isInteger(id) && id > 0 && getPasskey(db, id) !== undefined) {
+      deletePasskey(db, id);
+      rotateSession(c);
+    }
+    passwordLimiter.reset(ip);
+    return c.redirect('/admin?ok=1#security');
+  });
+
   /* --------------------------------- admin ------------------------------- */
 
   app.get('/admin', (c) => {
@@ -589,6 +964,14 @@ export function createApp(deps: AppDeps): Hono {
         csrfToken: ensureCsrf(c),
         saved: c.req.query('ok') !== undefined,
         passwordManagedByEnv: config.adminPassword !== undefined,
+        totpEnabled: auth.totpEnabled,
+        totpSecret: auth.totpEnabled ? '' : auth.totpSecret,
+        passkeys: listPasskeys(db).map((passkey) => ({
+          id: passkey.id,
+          label: passkey.label,
+          createdAt: passkey.createdAt,
+          lastUsedAt: passkey.lastUsedAt,
+        })),
         baseUrl: requestBaseUrl(c),
         ...(error !== undefined ? { error } : {}),
       }),

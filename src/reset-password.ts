@@ -4,39 +4,45 @@
  * Usage:  node src/reset-password.ts [new-password]
  * Default: 'changeme' (the bootstrap password; the next /admin visit forces a change)
  *
- * Also rotates the session secret, signing out every session.
+ * Also clears every enrolled second factor (TOTP and passkeys) and rotates the
+ * session secret, signing out every session. Local container-shell access is
+ * the lockout recovery path.
  *
  * In the container (forgot your password?):
  *   docker exec -it profile-page node src/reset-password.ts
  *   docker exec -it profile-page node src/reset-password.ts 'my-new-password'
  */
 import { randomBytes } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.ts';
-import { saveAuth } from './db.ts';
+import { loadConfig } from './config.ts';
+import { clearChallenges, clearPasskeys, getAuth, openDatabase, saveAuth } from './db.ts';
 
-const dbPath = `${process.env.DATA_DIR ?? './data'}/profile.db`;
+const config = loadConfig();
+const db = openDatabase(config);
+const existing = getAuth(db);
+if (existing === undefined) {
+  console.error('No auth record found — the app will create one with the default password on first run.');
+  process.exit(1);
+}
 const password = process.argv[2] ?? 'changeme';
 if (password.trim().length < 8) {
   console.error('Password must be at least 8 characters.');
   process.exit(1);
 }
 
-const db = new DatabaseSync(dbPath);
-const hasAuth = db
-  .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'auth'")
-  .get() !== undefined;
-if (!hasAuth) {
-  console.error('No database found — the app will create one with the default password on first run.');
-  process.exit(1);
-}
-
 const salt = randomBytes(16).toString('hex');
 saveAuth(db, {
+  ...existing,
   passwordHash: hashPassword(password, salt),
   passwordSalt: salt,
   sessionSecret: randomBytes(32).toString('hex'),
+  totpSecret: '',
+  totpEnabled: false,
+  totpLastStep: -1,
 });
+clearPasskeys(db);
+clearChallenges(db);
 db.close();
 console.log(`Admin password reset to: ${password}`);
+console.log('Two-factor authentication and passkeys cleared.');
 console.log('Restart the app for the change to take effect: docker compose restart profile-page');
