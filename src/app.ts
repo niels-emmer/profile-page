@@ -36,6 +36,7 @@ import {
   deletePasskey,
   getEntity,
   getLinkByShortlink,
+  getLinkSettings,
   getPasskey,
   getPasskeyByCredentialId,
   getPgpKey,
@@ -47,6 +48,7 @@ import {
   reorderLinks,
   saveAuth,
   saveEntity,
+  saveLinkSettings,
   savePgpKey,
   saveProfile,
   saveTheme,
@@ -382,7 +384,6 @@ export function createApp(deps: AppDeps): Hono {
       url: formField(body, 'url').trim(),
       description: cleanMultiline(formField(body, 'description'), MAX_LINK_DESCRIPTION),
       shortlink: normalizeShortlink(formField(body, 'shortlink')) || null,
-      newWindow: formField(body, 'newWindow') === 'on',
       iconType: formField(body, 'iconType') === 'image' ? 'image' : 'fa',
       iconValue: formField(body, 'iconValue').trim(),
       iconColor: emptyToNull(formField(body, 'iconColor')),
@@ -447,6 +448,7 @@ export function createApp(deps: AppDeps): Hono {
         profile: getProfile(db),
         links: listLinks(db),
         theme: getTheme(db),
+        linkSettings: getLinkSettings(db),
         entity: getEntity(db),
         hasPgpKey,
         baseUrl: requestBaseUrl(c),
@@ -982,6 +984,7 @@ export function createApp(deps: AppDeps): Hono {
         profile: getProfile(db),
         links: listLinks(db),
         theme: getTheme(db),
+        linkSettings: getLinkSettings(db),
         entity: getEntity(db),
         pgpKey: pgpKey ?? '',
         pgpWkd,
@@ -1275,6 +1278,17 @@ export function createApp(deps: AppDeps): Hono {
       return c.json({ slug, available: false, error: 'That short link is already in use.' });
     }
     return c.json({ slug, available: true });
+  });
+
+  app.post('/admin/links/options', formLimit, async (c) => {
+    const body = await c.req.parseBody();
+    if (!csrfOk(c, formField(body, 'csrf'))) return c.text('Invalid CSRF token', 403);
+
+    saveLinkSettings(db, {
+      showHoverInfo: formField(body, 'showHoverInfo') === 'on',
+      openInNewWindow: formField(body, 'openInNewWindow') === 'on',
+    });
+    return c.redirect('/admin?ok=1#links');
   });
 
   app.post('/admin/links', formLimit, async (c) => {

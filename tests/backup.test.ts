@@ -6,8 +6,8 @@ import { test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { BackupError, buildBackup, restoreBackup } from '../src/backup.ts';
 import { loadConfig, type Config } from '../src/config.ts';
-import { createLink, getPgpKey, getProfile, getTheme, listLinks, openDatabase, savePgpKey, saveProfile, saveTheme } from '../src/db.ts';
-import { DEFAULT_ENTITY, DEFAULT_THEME } from '../src/defaults.ts';
+import { createLink, getLinkSettings, getPgpKey, getProfile, getTheme, listLinks, openDatabase, saveLinkSettings, savePgpKey, saveProfile, saveTheme } from '../src/db.ts';
+import { DEFAULT_ENTITY, DEFAULT_LINK_SETTINGS, DEFAULT_THEME } from '../src/defaults.ts';
 import { createTar, readTar } from '../src/tar.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { NewLink, SeedFile } from '../src/types.ts';
@@ -23,7 +23,6 @@ const LINK: NewLink = {
   url: 'https://one.example',
   description: 'More about one.',
   shortlink: 'one',
-  newWindow: true,
   iconType: 'fa',
   iconValue: 'fa-link',
   iconColor: null,
@@ -38,6 +37,7 @@ const SEED: SeedFile = {
   profile: { name: 'Restored', tagline: 'T', description: 'D', avatarPath: '/assets/uploads/avatar.png' },
   theme: { ...DEFAULT_THEME, accentColor: '#123456' },
   entity: { ...DEFAULT_ENTITY, jobTitle: 'Restored title' },
+  linkSettings: { ...DEFAULT_LINK_SETTINGS },
   links: [LINK],
 };
 
@@ -135,6 +135,20 @@ test('backup round-trips per-theme background settings', () => {
     assert.equal(bg.attachment, 'fixed');
     assert.equal(bg.color, '#112233');
     assert.equal(bg.opacity, 45);
+  } finally {
+    dispose(source);
+    dispose(target);
+  }
+});
+
+test('backup round-trips the global link settings', () => {
+  const source = makeFixture();
+  const target = makeFixture();
+  try {
+    saveLinkSettings(source.db, { showHoverInfo: false, openInNewWindow: false });
+    const archive = buildBackup(source.db, source.config.uploadsDir);
+    restoreBackup(target.db, target.config.uploadsDir, archive);
+    assert.deepEqual(getLinkSettings(target.db), { showHoverInfo: false, openInNewWindow: false });
   } finally {
     dispose(source);
     dispose(target);

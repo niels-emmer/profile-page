@@ -1,10 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { DEFAULT_BACKGROUND, DEFAULT_THEME } from './defaults.ts';
+import { DEFAULT_BACKGROUND, DEFAULT_LINK_SETTINGS, DEFAULT_THEME } from './defaults.ts';
 import {
   createLink,
   deleteLink,
   listLinks,
   saveEntity,
+  saveLinkSettings,
   savePgpKey,
   saveProfile,
   saveTheme,
@@ -13,6 +14,7 @@ import { normalizeArmoredKey, parseArmoredPublicKey } from './pgp.ts';
 import type {
   BackgroundSettings,
   EntitySettings,
+  LinkSettings,
   NewLink,
   Profile,
   SeedFile,
@@ -86,6 +88,20 @@ function normalizeTheme(raw: unknown): ThemeSettings {
   };
 }
 
+/** Fill in link settings missing from older seeds with the defaults. */
+function normalizeLinkSettings(raw: unknown): LinkSettings {
+  if (raw === undefined || raw === null) return { ...DEFAULT_LINK_SETTINGS };
+  if (typeof raw !== 'object') throw new Error('Seed "linkSettings" must be an object');
+  const obj = raw as Record<string, unknown>;
+  const flag = (key: keyof LinkSettings): boolean => {
+    const value = obj[key];
+    if (value === undefined) return DEFAULT_LINK_SETTINGS[key];
+    if (typeof value !== 'boolean') throw new Error(`Seed "linkSettings.${key}" must be a boolean`);
+    return value;
+  };
+  return { showHoverInfo: flag('showHoverInfo'), openInNewWindow: flag('openInNewWindow') };
+}
+
 export function parseSeed(raw: unknown): SeedFile {
   if (typeof raw !== 'object' || raw === null) {
     throw new Error('Seed must be a JSON object');
@@ -107,6 +123,7 @@ export function parseSeed(raw: unknown): SeedFile {
     profile: profile as Profile,
     theme: normalizeTheme(theme),
     entity: normalizeEntity(obj['entity']),
+    linkSettings: normalizeLinkSettings(obj['linkSettings']),
     pgpKey: normalizePgpKeyValue(obj['pgpKey']),
     links: links.map(normalizeLink),
   };
@@ -241,6 +258,7 @@ export function applySeed(database: DatabaseSync, seed: SeedFile): void {
   saveProfile(database, seed.profile);
   saveTheme(database, seed.theme);
   saveEntity(database, seed.entity);
+  saveLinkSettings(database, seed.linkSettings);
   const pgpKey = seed.pgpKey ?? '';
   savePgpKey(database, pgpKey.length > 0 ? normalizeArmoredKey(pgpKey) : null);
   for (const link of listLinks(database)) deleteLink(database, link.id);

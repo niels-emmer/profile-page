@@ -54,7 +54,6 @@ const link: Link = {
   url: 'https://github.com/example',
   description: '',
   shortlink: null,
-  newWindow: true,
   iconType: 'fa',
   iconValue: 'fa-brands fa-github',
   iconColor: null,
@@ -182,6 +181,44 @@ test('renderProfilePage renders a hover card with icon, title, description, and 
     html,
     /<span class="link-hover-open">Open: <a rel="noopener noreferrer nofollow noindex" href="https:\/\/github\.com\/example" target="_blank">github\.com\/example<\/a><\/span>/,
   );
+});
+
+test('renderProfilePage hides the hover card when showHoverInfo is off', () => {
+  const html = renderProfilePage({
+    profile,
+    links: [{ ...link, description: '**Bold** note' }],
+    theme,
+    linkSettings: { showHoverInfo: false, openInNewWindow: true },
+    baseUrl: 'https://example.com',
+  });
+  assert.doesNotMatch(html, /link-hover/);
+  assert.match(html, /<div style="--delay: 1s" class="button-entrance"><a /);
+  assert.match(html, /class="button button-hover icon-hover"[^>]*target="_blank"/);
+});
+
+test('renderProfilePage omits target=_blank when openInNewWindow is off', () => {
+  const html = renderProfilePage({
+    profile,
+    links: [{ ...link, description: '**Bold** note' }],
+    theme,
+    linkSettings: { showHoverInfo: true, openInNewWindow: false },
+    baseUrl: 'https://example.com',
+  });
+  assert.match(html, /<div class="link-hover-card">/);
+  assert.doesNotMatch(html, /href="https:\/\/github\.com\/example"[^>]*target="_blank"/);
+});
+
+test('renderProfilePage renders plain same-window links with both options off', () => {
+  const html = renderProfilePage({
+    profile,
+    links: [{ ...link, description: '**Bold** note' }],
+    theme,
+    linkSettings: { showHoverInfo: false, openInNewWindow: false },
+    baseUrl: 'https://example.com',
+  });
+  assert.doesNotMatch(html, /link-hover/);
+  assert.doesNotMatch(html, /href="https:\/\/github\.com\/example"[^>]*target="_blank"/);
+  assert.match(html, /<a class="button button-hover icon-hover"[^>]*href="https:\/\/github\.com\/example">/);
 });
 
 test('renderProfilePage keeps the card but omits an empty description', () => {
@@ -559,6 +596,27 @@ test('renderAdminPage renders the short-link field with the site prefix', () => 
   assert.match(html, /data-shortlink-check="\/admin\/shortlink\/check"/);
   // The link editor and the add-link form each have the field.
   assert.equal(html.match(/name="shortlink"/g)?.length, 2);
+});
+
+test('renderAdminPage renders link options above the link list', () => {
+  const html = renderAdminPage({
+    profile,
+    links: [link],
+    theme,
+    linkSettings: { showHoverInfo: false, openInNewWindow: true },
+    csrfToken: 'token-123',
+    saved: false,
+    passwordManagedByEnv: false,
+  });
+  const options = html.indexOf('action="/admin/links/options"');
+  const firstLink = html.indexOf('<details class="link-card"');
+  assert.ok(options > 0 && firstLink > options);
+  assert.match(html, /<input type="checkbox" name="showHoverInfo"> Show extra info on hover/);
+  assert.match(html, /<input type="checkbox" name="openInNewWindow" checked> Open links in a new window/);
+  assert.match(html, /<button type="submit" class="admin-button">Save link options<\/button>/);
+  // The per-link new-window checkbox is gone; the global option owns it.
+  assert.doesNotMatch(html, /name="newWindow"/);
+  assert.equal(html.match(/name="showHoverInfo"/g)?.length, 1);
 });
 
 test('renderAdminPage renders the link description as an escaped textarea', () => {

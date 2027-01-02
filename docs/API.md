@@ -48,6 +48,7 @@ SQLite schema, and the seed-file format.
 | `POST` | `/admin/background/remove` | session + CSRF | Remove the background image for `theme=dark\|light` |
 | `POST` | `/admin/background/options` | session + CSRF | Set size/position/repeat/attachment, opacity, and colour for `theme=dark\|light` |
 | `POST` | `/admin/links` | session + CSRF | Create a link, or update when `id` is present |
+| `POST` | `/admin/links/options` | session + CSRF | Save the global link options (`showHoverInfo`, `openInNewWindow`; absent checkbox = off) |
 | `POST` | `/admin/links/:id/delete` | session + CSRF | Delete a link |
 | `POST` | `/admin/links/reorder` | session + CSRF | Persist order from a comma-separated `order` field |
 | `POST` | `/admin/password` | session + CSRF | Change the admin password (current + new + confirm; min 8 chars). Rotates the session secret, signing out other sessions, and re-issues the current session. Rate-limited (10 / 15 min per client IP). |
@@ -58,7 +59,7 @@ SQLite schema, and the seed-file format.
 | `POST` | `/admin/passkeys/options` | session + CSRF | Verify current password, then return WebAuthn registration options (JSON) with existing credentials excluded; sets a signed 5-minute challenge cookie |
 | `POST` | `/admin/passkeys` | session + CSRF + challenge cookie | Consume the single-use challenge, verify and store a passkey (`label`, `clientDataJSON`, `attestationObject`; the credential ID comes from attested authData); rotates the session secret; returns `{"ok":true,"redirect":"/admin?ok=1#security"}` |
 | `POST` | `/admin/passkeys/:id/delete` | session + CSRF | Remove a passkey (requires current password) and rotate the session secret |
-| `GET` | `/admin/backup` | session | Download a `.tar.gz` of the profile, theme, identity, OpenPGP key, links, and uploads |
+| `GET` | `/admin/backup` | session | Download a `.tar.gz` of the profile, theme, identity, link options, OpenPGP key, links, and uploads |
 | `POST` | `/admin/restore` | session + CSRF | Validate and apply an uploaded `.tar.gz` backup |
 | `GET` | `/assets/*` | public | Bundled assets from `public/` |
 | `GET` | `/assets/uploads/*` | public | Uploaded files from `DATA_DIR/uploads/` |
@@ -165,7 +166,6 @@ SQLite, opened with WAL mode and foreign keys on. Created on first run.
 | `url` | TEXT | `http(s)` only |
 | `description` | TEXT | Optional "more info" (max 2000 chars); a small markdown subset, shown in the public-page hover card |
 | `shortlink` | TEXT NULL | Optional lowercase slug; NULL when inactive. Unique across links (partial unique index). |
-| `new_window` | INTEGER | 0/1 |
 | `icon_type` | TEXT | `fa` or `image` |
 | `icon_value` | TEXT | Font Awesome class, or an image path |
 | `icon_color` | TEXT NULL | NULL inherits the text colour |
@@ -188,6 +188,11 @@ older database keeps every link without a short link and two links can never
 claim the same slug. See
 [ADR-016](governance/decisions.md#adr-016-short-links-live-on-the-link-row).
 
+The older per-link `new_window` column and per-link `newWindow` seed field are
+retired: opening links in a new tab is now the global `links.openInNewWindow`
+setting. Existing databases may still carry the column; it is ignored, and older
+seeds/backups that include `newWindow` remain readable.
+
 ### `settings` (key/value)
 
 Theme values are stored under `theme.*` keys: `backgroundDark`, `backgroundLight`,
@@ -201,8 +206,14 @@ Identity facts use the same table under `entity.*` keys: `alternateName`,
 (`alumniOf` and `knowsAbout` are newline-separated).
 
 The OpenPGP public key lives under `pgp.publicKey` (ASCII-armored, empty string
-when unset). Adding any of these needs no schema migration — `settings` is a
-key/value table.
+when unset).
+
+Global link options live under `links.showHoverInfo` and
+`links.openInNewWindow` (`"true"`/`"false"`; both default to `true` when unset).
+`showHoverInfo` controls whether the public page renders the per-link hover card;
+`openInNewWindow` controls `target="_blank"` on every public link. Adding these
+needs no schema migration — `settings` is a key/value table. See
+[ADR-023](governance/decisions.md#adr-023-global-link-options-in-settings).
 
 ### `auth` (single row, `id = 1`)
 
@@ -336,9 +347,10 @@ key, and all links. See `personal-seed.example.json` for the shape:
     "email": "me@example.com", "telephone": "+31 6 1234"
   },
   "pgpKey": "-----BEGIN PGP PUBLIC KEY BLOCK-----\n...\n-----END PGP PUBLIC KEY BLOCK-----\n",
+  "linkSettings": { "showHoverInfo": true, "openInNewWindow": true },
   "links": [
     {
-      "text": "Example", "url": "https://example.com", "newWindow": true,
+      "text": "Example", "url": "https://example.com",
       "description": "**Now shipping** — a short note shown in the hover card.",
       "shortlink": "example",
       "iconType": "fa", "iconValue": "fa-solid fa-link", "iconColor": null,
@@ -352,11 +364,12 @@ key, and all links. See `personal-seed.example.json` for the shape:
 Image paths in a seed file refer to files under `DATA_DIR/uploads/`; the JSON and
 the uploads must travel together. `backgroundImageDark` / `backgroundImageLight`,
 `ogImagePath`, `defaultMode`, `visitorToggle`, a link's `description` and
-`shortlink`, the whole `entity` object, and `pgpKey` are optional: older seed
-files without them are filled in with the defaults above (`entity` defaults to
-every field empty, a missing link description to an empty string, a missing
-short link to `null`, and a missing `pgpKey` to empty). A non-string link
-`description`, `shortlink`, or `pgpKey` is rejected, and the description is
+`shortlink`, the whole `entity` object, `linkSettings`, and `pgpKey` are
+optional: older seed files without them are filled in with the defaults above
+(`entity` defaults to every field empty, `linkSettings` to both options on, a
+missing link description to an empty string, a missing short link to `null`, and
+a missing `pgpKey` to empty). A non-string link `description`, `shortlink`, or
+`pgpKey`, and a non-boolean option in `linkSettings`, is rejected, and the description is
 normalised (CRLF to LF, control characters dropped) and capped at 2000
 characters. A short link is trimmed/lowercased, and the seed is rejected if it
 is malformed, reserved, or duplicated across links. A non-empty `pgpKey` must be
@@ -368,7 +381,7 @@ form).
 `GET /admin/backup` returns a gzip-compressed tar (`.tar.gz`) containing:
 
 ```
-seed.json          # the current profile, theme, identity, pgpKey, and links
+seed.json          # the current profile, theme, identity, linkSettings, pgpKey, and links
 uploads/<file>     # every file in DATA_DIR/uploads/
 ```
 

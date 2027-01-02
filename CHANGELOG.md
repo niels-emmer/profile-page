@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Global link options**: the admin **Links** section now starts with two
+  checkboxes — **Show extra info on hover** and **Open links in a new window**
+  (both on by default). Turning hover off omits the public hover-card markup;
+  turning new-window off removes `target="_blank"` from every link. This replaces
+  the per-link "Open in new window" checkbox; the global setting applies to all
+  links. Stored as `links.showHoverInfo` / `links.openInNewWindow` in `settings`
+  and included in backups and seeds as `linkSettings`.
+
 ### Security
 
 - **Random bootstrap password**: a fresh install without `ADMIN_PASSWORD` now

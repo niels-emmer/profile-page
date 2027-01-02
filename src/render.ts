@@ -1,5 +1,5 @@
 import { COLOR_SCHEMES, readableTextColor } from './colors.ts';
-import { DEFAULT_ENTITY } from './defaults.ts';
+import { DEFAULT_ENTITY, DEFAULT_LINK_SETTINGS } from './defaults.ts';
 import { escapeHtml } from './html.ts';
 import { renderMarkdown } from './markdown.ts';
 import { QR_QUIET_ZONE, qrMatrix, qrPathData } from './qr.ts';
@@ -11,6 +11,7 @@ import type {
   EntitySettings,
   IconType,
   Link,
+  LinkSettings,
   Profile,
   ThemeMode,
   ThemeSettings,
@@ -134,6 +135,8 @@ export interface PageContext {
   profile: Profile;
   links: Link[];
   theme: ThemeSettings;
+  /** Page-wide link options; omitted means the defaults (both on). */
+  linkSettings?: LinkSettings;
   /** Extra identity facts; omitted means none. */
   entity?: EntitySettings;
   /** Whether an OpenPGP public key is published at `/pgp.asc`. */
@@ -154,18 +157,27 @@ function linkIcon(link: Link, extraClass = '', applyIconColor = true): string {
   return `<i class="${classes} ${escapeHtml(link.iconValue)}"${color}></i>`;
 }
 
-function renderLink(link: Link, index: number, baseUrl: string): string {
+function renderLink(
+  link: Link,
+  index: number,
+  baseUrl: string,
+  settings: LinkSettings,
+): string {
   const from = sanitizeCss(link.colorFrom);
   const to = link.colorMode === 'gradient' ? sanitizeCss(link.colorTo) : from;
   const background = `linear-gradient(45deg, ${from} 0%, ${to} 100%)`;
   const border = link.borderColor !== null ? ` border: 1px solid ${sanitizeCss(link.borderColor)};` : '';
-  const target = link.newWindow ? ' target="_blank"' : '';
+  const target = settings.openInNewWindow ? ' target="_blank"' : '';
   // When a short link is active, both the button and the card footer use it
   // instead of the (often cryptic) target. The redirect keeps the destination
   // unchanged.
   const shortUrl =
     link.shortlink !== null ? `${baseUrl.replace(/\/+$/, '')}/${link.shortlink}` : null;
   const href = `rel="noopener noreferrer nofollow noindex" href="${escapeHtml(shortUrl ?? link.url)}"${target}`;
+  const button = `<a class="button button-hover icon-hover" style="color: ${sanitizeCss(link.textColor)}; background-image: ${background};${border}" ${href}>${linkIcon(link)}${escapeHtml(link.text)}</a>`;
+  if (!settings.showHoverInfo) {
+    return `<div style="--delay: ${index + 1}s" class="button-entrance">${button}</div>`;
+  }
   // The hover card is a sibling of the anchor, never nested inside it. Its
   // description is rendered by the dependency-free markdown subset, which
   // escapes all text before adding formatting.
@@ -179,7 +191,7 @@ function renderLink(link: Link, index: number, baseUrl: string): string {
   const displayUrl = (shortUrl ?? link.url).replace(/^https?:\/\//i, '');
   return (
     `<div style="--delay: ${index + 1}s" class="button-entrance link-hover-item">` +
-    `<a class="button button-hover icon-hover" style="color: ${sanitizeCss(link.textColor)}; background-image: ${background};${border}" ${href}>${linkIcon(link)}${escapeHtml(link.text)}</a>` +
+    button +
     `<div class="link-hover-card">` +
     `<div class="link-hover-head">${linkIcon(link, 'link-hover-icon', false)}<span class="link-hover-title">${escapeHtml(link.text)}</span></div>` +
     descriptionMarkup +
@@ -212,6 +224,7 @@ function renderThemeSwitcher(): string {
 export function renderProfilePage(ctx: PageContext): string {
   const { profile, links, theme, baseUrl } = ctx;
   const entity = ctx.entity ?? DEFAULT_ENTITY;
+  const linkSettings = ctx.linkSettings ?? DEFAULT_LINK_SETTINGS;
   const avatar = profile.avatarPath ?? '/assets/default-avatar.svg';
   const avatarUrl = avatarUrlFor(profile, baseUrl);
   // The social preview card when one has been generated; otherwise the avatar.
@@ -269,7 +282,9 @@ export function renderProfilePage(ctx: PageContext): string {
     (theme.defaultMode === 'system' ? '' : ` data-theme="${theme.defaultMode}"`) +
     (theme.visitorToggle ? ' data-theme-toggle="on"' : '');
 
-  const buttons = links.map((link, index) => renderLink(link, index, baseUrl)).join('\n');
+  const buttons = links
+    .map((link, index) => renderLink(link, index, baseUrl, linkSettings))
+    .join('\n');
 
   // The QR code and its modal. When the URL cannot be encoded the feature is
   // omitted entirely and the avatar stays a plain image.
@@ -577,6 +592,8 @@ export interface AdminContext {
   profile: Profile;
   links: Link[];
   theme: ThemeSettings;
+  /** Page-wide link options; omitted means the defaults (both on). */
+  linkSettings?: LinkSettings;
   /** Extra identity facts; omitted means none. */
   entity?: EntitySettings;
   /** ASCII-armored OpenPGP public key (empty when none is set). */
@@ -896,6 +913,15 @@ function reorderForm(order: string, csrfToken: string, label: string, disabled: 
     </form>`;
 }
 
+function linkOptionsForm(settings: LinkSettings, csrfToken: string): string {
+  return `<form method="post" action="/admin/links/options" class="admin-form">
+      <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
+      <label class="admin-check"><input type="checkbox" name="showHoverInfo"${settings.showHoverInfo ? ' checked' : ''}> Show extra info on hover</label>
+      <label class="admin-check"><input type="checkbox" name="openInNewWindow"${settings.openInNewWindow ? ' checked' : ''}> Open links in a new window</label>
+      <div class="admin-actions"><button type="submit" class="admin-button">Save link options</button></div>
+    </form>`;
+}
+
 function renderLinkEditor(
   link: Link,
   index: number,
@@ -915,7 +941,6 @@ function renderLinkEditor(
       ${field('URL', 'url', link.url, 'url')}
     </div>
     ${shortlinkField(link.shortlink, shortlinkHost)}
-    <label class="admin-check"><input type="checkbox" name="newWindow"${link.newWindow ? ' checked' : ''}> Open in new window</label>
     ${textareaField('More info (optional)', 'description', link.description)}
     ${iconFields(link.iconType, link.iconValue, link.iconColor)}
     <div class="admin-grid">
@@ -1137,6 +1162,7 @@ function identitySection(entity: EntitySettings, csrfToken: string): string {
 export function renderAdminPage(ctx: AdminContext): string {
   const { profile, links, theme, csrfToken, saved, error, passwordManagedByEnv } = ctx;
   const entity = ctx.entity ?? DEFAULT_ENTITY;
+  const linkSettings = ctx.linkSettings ?? DEFAULT_LINK_SETTINGS;
   const avatar = profile.avatarPath ?? '/assets/default-avatar.svg';
   const shortlinkHost = (ctx.baseUrl ?? '').replace(/^https?:\/\//i, '').replace(/\/+$/, '');
   const banner = saved ? '<p class="admin-ok">Saved.</p>' : '';
@@ -1238,6 +1264,7 @@ export function renderAdminPage(ctx: AdminContext): string {
 
   <section id="links" class="admin-card">
     ${cardHeader('Links', 'Drag the handle to reorder, or use the Move up/down buttons.')}
+    ${linkOptionsForm(linkSettings, csrfToken)}
     ${linkEditors.length > 0 ? `<div class="link-list" data-reorder-url="/admin/links/reorder" data-csrf="${escapeHtml(csrfToken)}">${linkEditors}</div>` : '<p class="admin-muted">No links yet.</p>'}
   </section>
 
@@ -1250,7 +1277,6 @@ export function renderAdminPage(ctx: AdminContext): string {
         ${field('URL', 'url', '', 'url')}
       </div>
       ${shortlinkField(null, shortlinkHost)}
-      <label class="admin-check"><input type="checkbox" name="newWindow" checked> Open in new window</label>
       ${textareaField('More info (optional)', 'description', '')}
       ${iconFields('fa', '', null)}
       <div class="admin-grid">

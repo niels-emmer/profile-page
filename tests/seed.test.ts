@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadConfig } from '../src/config.ts';
-import { getEntity, getPgpKey, getProfile, getTheme, listLinks, openDatabase } from '../src/db.ts';
+import { getEntity, getLinkSettings, getPgpKey, getProfile, getTheme, listLinks, openDatabase } from '../src/db.ts';
 import { applySeed, parseSeed, validateSeed } from '../src/seed-file.ts';
 import type { SeedFile } from '../src/types.ts';
 import { MAX_LINK_DESCRIPTION } from '../src/validate.ts';
@@ -55,14 +55,14 @@ const seed: SeedFile = {
     email: 'seed@example.com',
     telephone: '+31 6 12345678',
   },
+  linkSettings: { showHoverInfo: true, openInNewWindow: true },
   links: [
     {
       text: 'One',
       url: 'https://one.example',
       description: 'More about one.',
       shortlink: null,
-      newWindow: true,
-      iconType: 'fa',
+        iconType: 'fa',
       iconValue: 'fa-link',
       iconColor: null,
       textColor: '#ffffff',
@@ -76,8 +76,7 @@ const seed: SeedFile = {
       url: 'https://two.example',
       description: '',
       shortlink: null,
-      newWindow: false,
-      iconType: 'image',
+        iconType: 'image',
       iconValue: '/assets/uploads/icon.svg',
       iconColor: null,
       textColor: '#ffffff',
@@ -159,6 +158,9 @@ test('applySeed replaces the profile, theme, and links', () => {
     assert.equal(getTheme(db).ogImagePath, '/assets/uploads/preview.png');
     assert.equal(getTheme(db).backgroundImageDark.color, '#112233');
     assert.equal(getTheme(db).backgroundImageDark.opacity, 60);
+    assert.deepEqual(getLinkSettings(db), { showHoverInfo: true, openInNewWindow: true });
+    applySeed(db, { ...seed, linkSettings: { showHoverInfo: false, openInNewWindow: false } });
+    assert.deepEqual(getLinkSettings(db), { showHoverInfo: false, openInNewWindow: false });
 
     const links = listLinks(db);
     assert.equal(links.length, 2);
@@ -216,6 +218,30 @@ test('validateSeed rejects an invalid contact email or phone', () => {
   );
 });
 
+test('parseSeed defaults missing link settings to enabled and rejects non-booleans', () => {
+  const missing = parseSeed({ profile: seed.profile, theme: seed.theme, links: [] });
+  assert.deepEqual(missing.linkSettings, { showHoverInfo: true, openInNewWindow: true });
+
+  const explicit = parseSeed({
+    profile: seed.profile,
+    theme: seed.theme,
+    links: [],
+    linkSettings: { showHoverInfo: false, openInNewWindow: false },
+  });
+  assert.deepEqual(explicit.linkSettings, { showHoverInfo: false, openInNewWindow: false });
+
+  assert.throws(
+    () =>
+      parseSeed({
+        profile: seed.profile,
+        theme: seed.theme,
+        links: [],
+        linkSettings: { showHoverInfo: 'yes' },
+      }),
+    /linkSettings/,
+  );
+});
+
 test('parseSeed defaults a missing link description to empty and normalises text', () => {
   const base = seed.links[0]!;
   const parsed = parseSeed({
@@ -226,7 +252,6 @@ test('parseSeed defaults a missing link description to empty and normalises text
       {
         text: base.text,
         url: base.url,
-        newWindow: base.newWindow,
         iconType: base.iconType,
         iconValue: base.iconValue,
         iconColor: base.iconColor,
@@ -284,7 +309,6 @@ test('parseSeed normalises short links and defaults a missing one to null', () =
       {
         text: base.text,
         url: base.url,
-        newWindow: base.newWindow,
         iconType: base.iconType,
         iconValue: base.iconValue,
         iconColor: base.iconColor,

@@ -17,7 +17,6 @@ const link: Link = {
   url: 'https://github.com/example',
   description: 'A description with **bold**.',
   shortlink: null,
-  newWindow: true,
   iconType: 'fa',
   iconValue: 'fa-brands fa-github',
   iconColor: null,

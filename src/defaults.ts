@@ -1,6 +1,7 @@
 import type {
   BackgroundSettings,
   EntitySettings,
+  LinkSettings,
   NewLink,
   Profile,
   SeedFile,
@@ -38,6 +39,12 @@ export const DEFAULT_BACKGROUND: BackgroundSettings = {
   opacity: 100,
 };
 
+/** Default link behaviour: hover cards shown and links open in a new tab. */
+export const DEFAULT_LINK_SETTINGS: LinkSettings = {
+  showHoverInfo: true,
+  openInNewWindow: true,
+};
+
 /** Default look: the dark/light gradient theme the app is designed around. */
 export const DEFAULT_THEME: ThemeSettings = {
   backgroundDark: 'radial-gradient(circle, #151826 28%, #0d0f18 100%)',
@@ -60,7 +67,6 @@ export const DEFAULT_LINKS: NewLink[] = [
     url: 'https://example.com',
     description: '**Personal site** — writing, projects, and notes.\n\n- Design\n- Code',
     shortlink: null,
-    newWindow: true,
     iconType: 'fa',
     iconValue: 'fa-solid fa-globe',
     iconColor: null,
@@ -75,7 +81,6 @@ export const DEFAULT_LINKS: NewLink[] = [
     url: 'https://github.com/example',
     description: 'Open-source projects and experiments.',
     shortlink: null,
-    newWindow: true,
     iconType: 'image',
     iconValue: '/assets/icons/github.svg',
     iconColor: null,
@@ -90,7 +95,6 @@ export const DEFAULT_LINKS: NewLink[] = [
     url: 'https://www.linkedin.com/in/example',
     description: '',
     shortlink: null,
-    newWindow: true,
     iconType: 'image',
     iconValue: '/assets/icons/linkedin.svg',
     iconColor: null,
@@ -105,7 +109,6 @@ export const DEFAULT_LINKS: NewLink[] = [
     url: 'https://signal.me/#example',
     description: '',
     shortlink: null,
-    newWindow: true,
     iconType: 'image',
     iconValue: '/assets/icons/signal.svg',
     iconColor: null,
@@ -120,7 +123,6 @@ export const DEFAULT_LINKS: NewLink[] = [
     url: 'https://matrix.to/#/@example:example.com',
     description: '',
     shortlink: null,
-    newWindow: true,
     iconType: 'image',
     iconValue: '/assets/icons/matrix.svg',
     iconColor: null,
@@ -135,7 +137,6 @@ export const DEFAULT_LINKS: NewLink[] = [
     url: 'https://example.com/contact',
     description: '',
     shortlink: null,
-    newWindow: false,
     iconType: 'fa',
     iconValue: 'fa-solid fa-envelope',
     iconColor: null,
@@ -152,5 +153,6 @@ export const DEFAULT_SEED: SeedFile = {
   profile: DEFAULT_PROFILE,
   theme: DEFAULT_THEME,
   entity: DEFAULT_ENTITY,
+  linkSettings: DEFAULT_LINK_SETTINGS,
   links: DEFAULT_LINKS,
 };
