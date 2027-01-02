@@ -1,7 +1,21 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { Config } from './config.ts';
-import { DEFAULT_BACKGROUND, DEFAULT_PROFILE, DEFAULT_SEED, DEFAULT_THEME } from './defaults.ts';
-import type { BackgroundSettings, EntitySettings, Link, NewLink, Profile, ThemeSettings } from './types.ts';
+import {
+  DEFAULT_BACKGROUND,
+  DEFAULT_LINK_SETTINGS,
+  DEFAULT_PROFILE,
+  DEFAULT_SEED,
+  DEFAULT_THEME,
+} from './defaults.ts';
+import type {
+  BackgroundSettings,
+  EntitySettings,
+  Link,
+  LinkSettings,
+  NewLink,
+  Profile,
+  ThemeSettings,
+} from './types.ts';
 import {
   isBackgroundAttachment,
   isBackgroundPosition,
@@ -29,7 +43,6 @@ CREATE TABLE IF NOT EXISTS links (
   url         TEXT NOT NULL DEFAULT '',
   description TEXT NOT NULL DEFAULT '',
   shortlink   TEXT,
-  new_window  INTEGER NOT NULL DEFAULT 1,
   icon_type   TEXT NOT NULL DEFAULT 'fa',
   icon_value  TEXT NOT NULL DEFAULT '',
   icon_color  TEXT,
@@ -180,7 +193,6 @@ interface LinkRow {
   url: string;
   description: string;
   shortlink: string | null;
-  new_window: number;
   icon_type: string;
   icon_value: string;
   icon_color: string | null;
@@ -199,7 +211,6 @@ function toLink(row: LinkRow): Link {
     url: row.url,
     description: row.description,
     shortlink: row.shortlink !== null && row.shortlink.length > 0 ? row.shortlink : null,
-    newWindow: row.new_window === 1,
     iconType: row.icon_type === 'image' ? 'image' : 'fa',
     iconValue: row.icon_value,
     iconColor: row.icon_color,
@@ -238,9 +249,9 @@ export function createLink(db: DatabaseSync, link: NewLink): number {
   const result = db
     .prepare(
       `INSERT INTO links
-         (position, text, url, description, shortlink, new_window, icon_type, icon_value,
+         (position, text, url, description, shortlink, icon_type, icon_value,
           icon_color, text_color, color_mode, color_from, color_to, border_color)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       next.pos,
@@ -248,7 +259,6 @@ export function createLink(db: DatabaseSync, link: NewLink): number {
       link.url,
       link.description,
       link.shortlink,
-      link.newWindow ? 1 : 0,
       link.iconType,
       link.iconValue,
       link.iconColor,
@@ -264,7 +274,7 @@ export function createLink(db: DatabaseSync, link: NewLink): number {
 export function updateLink(db: DatabaseSync, id: number, link: NewLink): void {
   db.prepare(
     `UPDATE links SET
-       text = ?, url = ?, description = ?, shortlink = ?, new_window = ?, icon_type = ?,
+       text = ?, url = ?, description = ?, shortlink = ?, icon_type = ?,
        icon_value = ?, icon_color = ?, text_color = ?, color_mode = ?, color_from = ?,
        color_to = ?, border_color = ?, updated_at = datetime('now')
      WHERE id = ?`,
@@ -273,7 +283,6 @@ export function updateLink(db: DatabaseSync, id: number, link: NewLink): void {
     link.url,
     link.description,
     link.shortlink,
-    link.newWindow ? 1 : 0,
     link.iconType,
     link.iconValue,
     link.iconColor,
@@ -379,6 +388,27 @@ export function saveTheme(db: DatabaseSync, theme: ThemeSettings): void {
   saveBackground(db, 'theme.backgroundImageLight', theme.backgroundImageLight);
 }
 
+/* ---------------------------- link settings ---------------------------- */
+
+/** Page-wide link options; missing keys keep the defaults (both enabled). */
+export function getLinkSettings(db: DatabaseSync): LinkSettings {
+  const flag = (key: string, fallback: boolean): boolean => {
+    const value = getSetting(db, key);
+    if (value === 'true') return true;
+    if (value === 'false') return false;
+    return fallback;
+  };
+  return {
+    showHoverInfo: flag('links.showHoverInfo', DEFAULT_LINK_SETTINGS.showHoverInfo),
+    openInNewWindow: flag('links.openInNewWindow', DEFAULT_LINK_SETTINGS.openInNewWindow),
+  };
+}
+
+export function saveLinkSettings(db: DatabaseSync, settings: LinkSettings): void {
+  setSetting(db, 'links.showHoverInfo', settings.showHoverInfo ? 'true' : 'false');
+  setSetting(db, 'links.openInNewWindow', settings.openInNewWindow ? 'true' : 'false');
+}
+
 /**
  * Populate a representative default profile on first run. Idempotent: once a
  * profile row exists, nothing is touched, so later edits (including deleting
@@ -390,6 +420,7 @@ export function ensureSeeded(db: DatabaseSync): void {
   saveProfile(db, DEFAULT_SEED.profile);
   saveTheme(db, DEFAULT_SEED.theme);
   saveEntity(db, DEFAULT_SEED.entity);
+  saveLinkSettings(db, DEFAULT_SEED.linkSettings);
   for (const link of DEFAULT_SEED.links) createLink(db, link);
 }
 

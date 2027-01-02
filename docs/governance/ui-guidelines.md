@@ -134,7 +134,8 @@ Variables set per request in a `<style>` block emitted by `render.ts`:
 - **Buttons** — 300px wide, 8px radius, `linear-gradient(45deg, from, to)` per
   link, a `border` when a border colour is set. Hover scales to `1.1` and animates
   the icon (`icon-hover`).
-- **Link hover cards** — each button is wrapped in a positioned `.link-hover-item`
+- **Link hover cards** — when the **Show extra info on hover** option is enabled,
+  each button is wrapped in a positioned `.link-hover-item`
   with a sibling overlay card (`.link-hover-card`): the icon at 2.5rem, the title,
   the rendered "more info" description, and a footer with plain `Open:` text
   followed by the URL as a link (without its scheme, like the QR modal; dashed

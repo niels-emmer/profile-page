@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { deleteLink, ensureSeeded, getAuth, getEntity, getPgpKey, getProfile, getTheme, listLinks, openDatabase, savePgpKey } from '../src/db.ts';
+import { deleteLink, ensureSeeded, getAuth, getEntity, getLinkSettings, getPgpKey, getProfile, getTheme, listLinks, openDatabase, savePgpKey } from '../src/db.ts';
 import { ensureAuth, verifyPassword } from '../src/auth.ts';
 import { loadConfig } from '../src/config.ts';
 import { createTar, readTar } from '../src/tar.ts';
@@ -539,6 +539,48 @@ test('openDatabase adds the description column to an older links table', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('admin can toggle the global link options and the public page follows', async (t) => {
+  const ctx = makeTestApp();
+  t.after(() => ctx.cleanup());
+  const { csrf, session } = await login(ctx.app);
+  const headers = { cookie: `session=${session}; csrf=${csrf}`, ...FORM_HEADERS };
+
+  const before = await (await ctx.app.request('/')).text();
+  assert.match(before, /class="[^"]*link-hover-item"/);
+  assert.match(before, /class="button button-hover icon-hover"[^>]*target="_blank"/);
+
+  const admin = await (await ctx.app.request('/admin', { headers: { cookie: `session=${session}` } })).text();
+  assert.match(admin, /action="\/admin\/links\/options"/);
+  assert.match(admin, /<input type="checkbox" name="showHoverInfo" checked>/);
+  assert.match(admin, /<input type="checkbox" name="openInNewWindow" checked>/);
+  assert.doesNotMatch(admin, /name="newWindow"/);
+
+  // Both off: no hover card and no target=_blank anywhere on the public page.
+  const off = await ctx.app.request('/admin/links/options', {
+    method: 'POST',
+    headers,
+    body: formBody({ csrf }),
+  });
+  assert.equal(off.status, 302);
+  assert.equal(off.headers.get('location'), '/admin?ok=1#links');
+  assert.deepEqual(getLinkSettings(ctx.db), { showHoverInfo: false, openInNewWindow: false });
+  const hidden = await (await ctx.app.request('/')).text();
+  assert.doesNotMatch(hidden, /link-hover/);
+  assert.doesNotMatch(hidden, /class="button button-hover icon-hover"[^>]*target="_blank"/);
+
+  // Both on again.
+  const on = await ctx.app.request('/admin/links/options', {
+    method: 'POST',
+    headers,
+    body: formBody({ csrf, showHoverInfo: 'on', openInNewWindow: 'on' }),
+  });
+  assert.equal(on.status, 302);
+  assert.deepEqual(getLinkSettings(ctx.db), { showHoverInfo: true, openInNewWindow: true });
+  const shown = await (await ctx.app.request('/')).text();
+  assert.match(shown, /class="[^"]*link-hover-item"/);
+  assert.match(shown, /class="button button-hover icon-hover"[^>]*target="_blank"/);
 });
 
 test('admin can save a link description and update it later', async (t) => {
@@ -1500,7 +1542,7 @@ test('new admin image routes reject a missing CSRF token', async (t) => {
   const ctx = makeTestApp();
   t.after(() => ctx.cleanup());
   const { session } = await login(ctx.app);
-  for (const path of ['/admin/favicon', '/admin/favicon/remove', '/admin/background', '/admin/background/remove', '/admin/background/options', '/admin/ogimage', '/admin/ogimage/remove', '/admin/password', '/admin/icon']) {
+  for (const path of ['/admin/favicon', '/admin/favicon/remove', '/admin/background', '/admin/background/remove', '/admin/background/options', '/admin/links/options', '/admin/ogimage', '/admin/ogimage/remove', '/admin/password', '/admin/icon']) {
     const res = await ctx.app.request(path, {
       method: 'POST',
       headers: { cookie: `session=${session}`, ...FORM_HEADERS },
@@ -1567,8 +1609,7 @@ test('POST /admin/restore applies a backup and rejects an invalid one', async (t
         text: 'Restored Link',
         url: 'https://restored.example',
         description: '',
-        newWindow: true,
-        iconType: 'fa',
+            iconType: 'fa',
         iconValue: 'fa-link',
         iconColor: null,
         textColor: '#ffffff',

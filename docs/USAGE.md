@@ -28,7 +28,7 @@ Everything is edited from the built-in admin panel — no config files, no redep
 | **Favicon** | Upload a browser-tab icon (centre-cropped to a 512×512 PNG in your browser) |
 | **Background** | Per-theme background image with opacity, a solid colour behind it, and size/position/tiling/scroll options |
 | **OpenPGP** | Paste an ASCII-armored public key to publish it at `/pgp.asc` and make it auto-discoverable via Web Key Directory (private keys are rejected) |
-| **Links** | Add, edit, delete, and drag-to-reorder your link buttons, with an optional "more info" description shown in a hover card and an optional short-link slug |
+| **Links** | Global options (show extra info on hover, open links in a new window), plus add, edit, delete, and drag-to-reorder your link buttons, with an optional "more info" description and short-link slug |
 | **Backup & restore** | Download or restore the whole profile as a `.tar.gz` |
 | **Security** | Change your admin password, enrol an authenticator app (TOTP), and add or remove passkeys |
 
@@ -68,6 +68,15 @@ Each link has an **Icon type** selector that shows only the relevant fields:
   You can also use a bundled asset such as `/assets/icons/github.svg` (the
   [Simple Icons](https://simpleicons.org/) brand icons) or any file under
   `/assets/uploads/`.
+
+## Link options
+
+At the top of the **Links** section two checkboxes apply to every link:
+
+- **Show extra info on hover** (on by default) — when off, the public page omits
+  the hover/focus card markup entirely and links are plain buttons.
+- **Open links in a new window** (on by default) — when off, links open in the
+  same tab (`target="_blank"` is omitted).
 
 ## Link descriptions
 

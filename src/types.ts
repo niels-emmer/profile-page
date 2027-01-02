@@ -49,7 +49,6 @@ export interface Link {
    * cleared. Null means no short link.
    */
   shortlink: string | null;
-  newWindow: boolean;
   iconType: IconType;
   /** Font Awesome class (e.g. "fa-brands fa-github") or an upload path. */
   iconValue: string;
@@ -114,11 +113,23 @@ export interface ThemeSettings {
   visitorToggle: boolean;
 }
 
+/**
+ * Page-wide options for the public link buttons, stored in the key/value
+ * `settings` table so no schema migration is needed.
+ */
+export interface LinkSettings {
+  /** Render the hover/focus "more info" card above each link. */
+  showHoverInfo: boolean;
+  /** Open every link in a new browser tab. */
+  openInNewWindow: boolean;
+}
+
 /** A personal seed file: replaces the profile, theme, identity, and all links. */
 export interface SeedFile {
   profile: Profile;
   theme: ThemeSettings;
   entity: EntitySettings;
+  linkSettings: LinkSettings;
   /** ASCII-armored OpenPGP public key, or empty/absent when none is set. */
   pgpKey?: string;
   links: NewLink[];

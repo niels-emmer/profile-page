@@ -501,3 +501,29 @@ branch-protected and CodeQL default scanning is enabled.
 or stall the event loop. Backups made before ADR-022 that contain SVG uploads are
 no longer restorable (the app never generated SVG uploads itself). The container
 memory limit is 256 MB to leave headroom for scrypt threads and restore.
+
+---
+
+## ADR-023: Global link options in `settings`
+
+**Context.** Link hover cards (ADR-015) always rendered and each link carried its
+own `newWindow` checkbox. Neither is right for every visitor or layout: hover
+cards can look cluttered on some pages, and owners wanted one switch for whether
+links open in a new tab.
+
+**Decision.** Add two page-wide options stored in the `settings` key/value table
+under `links.showHoverInfo` and `links.openInNewWindow` (both default to `true`
+and need no schema migration). They are edited by checkboxes at the top of the
+admin **Links** section (`POST /admin/links/options`) and are included in backup
+and seed files as `linkSettings`; older seeds missing it default to both on.
+When `showHoverInfo` is off, `renderLink` omits the `.link-hover-item` wrapper
+and `.link-hover-card` markup entirely. When `openInNewWindow` is off,
+`target="_blank"` is omitted from both the button and the card's `Open:` link.
+The per-link "Open in new window" checkbox is removed and the legacy
+`links.new_window` column is ignored (kept on older databases, no destructive
+migration); the global setting overrides all links.
+
+**Consequences.** One switch controls every link, with no per-link dead state in
+the admin UI. Existing installs keep hover cards and new-tab links by default.
+Backups and seeds round-trip the options; seeds carrying the retired `newWindow`
+field still parse, their value ignored.

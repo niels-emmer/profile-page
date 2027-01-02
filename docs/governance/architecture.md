@@ -127,6 +127,11 @@ These are the optional facts the admin **Identity** section publishes as
 structured data; storing them in `settings` means adding a field needs no
 migration either.
 
+**Link options** live in the same bag under `links.showHoverInfo` and
+`links.openInNewWindow` (both default to true). They gate the hover-card markup
+and the `target="_blank"` attribute on every public link; the admin **Links**
+section edits them with two checkboxes.
+
 **OpenPGP state** is stored the same way under `pgp.publicKey` (the ASCII-armored
 public key, empty when unset). `src/pgp.ts` validates it and derives the Web Key
 Directory lookups from the key's User ID emails; `app.ts` serves `/pgp.asc` and
@@ -142,9 +147,10 @@ every link, survive restarts.
 access — it receives plain objects and returns strings. Every interpolated value
 passes through `escapeHtml`; every CSS value through `sanitizeCss`.
 
-- **`renderProfilePage`** — the public page: profile, links (each with a
+- **`renderProfilePage`** — the public page: profile, links (each can render a
   hover/focus "more info" card whose `Open:` footer shows the link's short link
-  when one is active), discovery meta
+  when one is active; both the card and `target="_blank"` follow the global
+  `linkSettings`), discovery meta
   (`canonical`, `theme-color`, schema.org `Person` JSON-LD, `rel="me"`,
   `rel="alternate"` including the OpenPGP key when set), a per-request `<style>`
   block for the theme, the avatar-triggered QR modal (an inline SVG built by
