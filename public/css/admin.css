@@ -522,6 +522,11 @@ html {
   gap: 0.75rem;
 }
 
+/* Space the link list (and its first editor) below the global link-options form. */
+.admin-form + .link-list {
+  margin-top: 1rem;
+}
+
 .link-card {
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius);
