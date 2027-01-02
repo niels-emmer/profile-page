@@ -15,8 +15,8 @@
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
-    "@hono/node-server": "2.1.13",
-    "hono": "5.0.4"
+    "@hono/node-server": "2.2.0",
+    "hono": "5.0.6"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
